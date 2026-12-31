@@ -87,110 +87,42 @@ mm_register_test(youtube_resolve offline
 mm_register_test(local_picker offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/local_picker_test.cpp)
 
-# --- Unit: playback ring/generation (T017) — non-JUCE core ----------------------
-# Compiles playback.cpp WITHOUT MM_HAVE_JUCE_DEVICE to test the ring only.
-add_executable(mm_playback_ring
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/playback_ring_test.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Audio/playback.cpp)
-target_include_directories(mm_playback_ring PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source)
-target_link_libraries(mm_playback_ring PRIVATE mm_protocol Threads::Threads)
-add_test(NAME mm_playback_ring COMMAND mm_playback_ring)
-set_tests_properties(mm_playback_ring PROPERTIES LABELS "offline")
+# --- Unit: synchronized stem playback (T017) ------------------------------------
+mm_register_test(playback offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/playback_test.cpp)
 
-# --- Unit: review model (US1, T028) — GUI build only ----------------------------
-if(MM_ENABLE_GUI)
-  add_executable(mm_review_model
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/review_model_test.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/review_view.cpp)
-  target_include_directories(mm_review_model PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App)
-  target_include_directories(mm_review_model SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
-  target_link_libraries(mm_review_model PRIVATE
-    mm_core juce::juce_gui_basics juce::juce_core juce::juce_graphics
-    juce::juce_events juce::juce_data_structures)
-  add_test(NAME mm_review_model COMMAND mm_review_model)
-  set_tests_properties(mm_review_model PROPERTIES LABELS "gui")
+# --- Unit: review and setup models (US1/US4, T028/T056) -------------------------
+mm_register_test(review_model offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/review_model_test.cpp)
+target_link_libraries(mm_review_model PRIVATE mm_app_core)
+mm_register_test(setup_model offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/setup_model_test.cpp)
+target_link_libraries(mm_setup_model PRIVATE mm_app_core)
 
-  add_executable(mm_setup_model
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/setup_model_test.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/setup_view.cpp)
-  target_include_directories(mm_setup_model PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App)
-  target_include_directories(mm_setup_model SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
-  target_link_libraries(mm_setup_model PRIVATE
-    mm_core juce::juce_gui_basics juce::juce_core juce::juce_graphics
-    juce::juce_events juce::juce_data_structures)
-  add_test(NAME mm_setup_model COMMAND mm_setup_model)
-  set_tests_properties(mm_setup_model PROPERTIES LABELS "gui")
+# --- Unit: desktop AppController (US1/US3/US4 wiring) ---------------------------
+mm_register_test(app_controller offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/app_controller_test.cpp)
+target_link_libraries(mm_app_controller PRIVATE mm_app_core)
 
-  # --- Unit: desktop AppController (US1/US3/US4 wiring) — GUI build only ---------
-  # app_controller.h pulls ReviewModel/SetupModel from the JUCE view headers.
-  add_executable(mm_app_controller
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/app_controller_test.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_controller.cpp)
-  target_include_directories(mm_app_controller PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App)
-  target_include_directories(mm_app_controller SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
-  target_link_libraries(mm_app_controller PRIVATE
-    mm_core mm_protocol Threads::Threads
-    juce::juce_gui_basics juce::juce_core juce::juce_graphics
-    juce::juce_events juce::juce_data_structures)
-  add_test(NAME mm_app_controller COMMAND mm_app_controller)
-  set_tests_properties(mm_app_controller PROPERTIES LABELS "gui")
-
-  # --- Integration: local workflow against scripted workers ---------------------
-  add_executable(mm_local_workflow
-    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/local_workflow_test.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_controller.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_paths.cpp)
-  target_include_directories(mm_local_workflow PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source)
-  target_include_directories(mm_local_workflow SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
+# --- Integration: local workflow against scripted workers (needs FFmpeg) --------
+if(MM_FFMPEG_ENABLED)
+  mm_register_test(local_workflow offline
+      ${CMAKE_CURRENT_SOURCE_DIR}/Integration/local_workflow_test.cpp)
+  target_link_libraries(mm_local_workflow PRIVATE mm_app_core)
   target_compile_definitions(mm_local_workflow PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
-  target_link_libraries(mm_local_workflow PRIVATE
-    mm_core mm_protocol Threads::Threads
-    juce::juce_gui_basics juce::juce_core juce::juce_graphics
-    juce::juce_events juce::juce_data_structures)
+      MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
   add_dependencies(mm_local_workflow mm-worker)
-  add_test(NAME mm_local_workflow COMMAND mm_local_workflow)
-  set_tests_properties(mm_local_workflow PROPERTIES LABELS "gui")
 
-  # --- Integration: end-to-end UI workflow (import->separate->export) ---------
-  # Exercises the exact AppController path the GUI wires. Gated: requires the
-  # real worker + model (MM_MODEL_ROOT / MM_WORKER_PATH). Runs under the
-  # qualification label, not offline.
-  add_executable(mm_e2e_workflow
-    ${PROJECT_SOURCE_DIR}/Tools/e2e_ui_workflow.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_controller.cpp)
-  target_include_directories(mm_e2e_workflow PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source
-    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App)
-  target_include_directories(mm_e2e_workflow SYSTEM PRIVATE
-    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
+  # End-to-end import->separate->export with the real worker + model. Requires
+  # MM_MODEL_ROOT, so it runs under the qualification label, not offline.
+  mm_register_test(e2e_workflow qualification
+      ${PROJECT_SOURCE_DIR}/Tools/e2e_ui_workflow.cpp)
+  target_link_libraries(mm_e2e_workflow PRIVATE mm_app_core)
   target_compile_definitions(mm_e2e_workflow PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
-  target_link_libraries(mm_e2e_workflow PRIVATE
-    mm_core mm_protocol Threads::Threads
-    juce::juce_gui_basics juce::juce_core juce::juce_graphics
-    juce::juce_events juce::juce_data_structures)
+      MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
   add_dependencies(mm_e2e_workflow mm-worker)
-  add_test(NAME mm_e2e_workflow COMMAND mm_e2e_workflow)
-  set_tests_properties(mm_e2e_workflow PROPERTIES LABELS "qualification")
 endif()
+
 # --- Integration: host separation orchestration (T029) ---------------------
 # Spawns the real mm-worker. The worker binary must be built; the test reads
 # MM_MODEL_ROOT env to switch between why-engine (complete) and safe-fail.

@@ -2,17 +2,21 @@
 //
 // Non-UI, unit-testable orchestration of the standalone offline path:
 //   setup (catalog/install) -> import (local file) -> review -> separate
-//   (mm-worker child) -> audition (mixer/playback) -> export (stems/mix).
+//   (mm-worker child) -> audition -> export (stems/mix).
 //
-// It never touches JUCE; the JUCE layer (MainContent + views) renders a
-// snapshot of this controller's state and forwards user actions back to it.
-// Separation runs on a background thread so the UI stays responsive
-// (constitution III); progress and terminal results are delivered via
-// std::function callbacks the host can bounce onto the message thread.
+// It never touches JUCE; the screens render its state and forward user actions.
+// Import, separation and export each run on a background thread so the UI stays
+// responsive (constitution III). Their callbacks arrive on that thread; the host
+// bounces them onto the message thread.
+//
+// A finished separation is an immutable StemResult with its own folder. It is
+// replaced only when a new separation succeeds, so a failed or cancelled job
+// leaves the previous result playable and exportable (FR-008, FR-017).
 #ifndef MM_APP_APP_CONTROLLER_H
 #define MM_APP_APP_CONTROLLER_H
 
 #include "App/app_paths.h"
+#include "App/models.h"
 #include "Audio/audition_mix.h"
 #include "Audio/mix_table.h"
 #include "Export/export_util.h"
@@ -24,16 +28,12 @@
 #include "Models/installation.h"
 #include "Models/model_select.h"
 
-// ReviewModel + SetupModel are defined with (and co-located in) the JUCE
-// view headers; they are themselves non-UI data structs (FR-003/FR-006).
-#include "App/review_view.h"
-#include "App/setup_view.h"
-
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -41,23 +41,70 @@
 
 namespace mm {
 
-// One UI-visible progress sample.
+// One UI-visible progress sample. Stages in order: "load", "separate", "check".
 struct AppProgress {
     std::string stage;
     std::uint64_t done = 0;
     std::uint64_t total = 0;
+    int percent() const { return total ? static_cast<int>(100 * done / total) : 0; }
+};
+
+// A decoded source recording. Immutable once imported.
+struct Recording {
+    std::string name;
+    FrameCount frames = 0;
+    FrameRate rate = 0;
+    int channels = 0;
+    std::vector<float> samples; // interleaved, source rate
+};
+
+// One complete separation. Owns its private folder.
+struct StemResult {
+    std::string source_name;
+    FrameCount frames = 0;
+    FrameRate rate = 0;
+    std::string model_name;
+    StemSet set;                            // ordered label -> file in dir
+    std::filesystem::path dir;
+    std::filesystem::path original;         // the recording as stereo f32
+    std::vector<std::vector<float>> peaks;  // waveform overview, in set order
+
+    std::vector<std::string> labels() const;
+    ~StemResult();
+};
+
+enum class JobOutcome { none, complete, failed, cancelled };
+
+// Everything one export needs, taken when the user asks for it. Later changes to
+// the mixer, settings or result do not affect it.
+struct ExportRequest {
+    OutputKind kind = OutputKind::raw;
+    std::vector<std::string> labels; // raw only: which stems
+    ExportSettings settings;
+    std::string destination;
+    AuditionMix mix{std::vector<std::string>{}};
+    std::shared_ptr<const StemResult> result;
+};
+
+struct ExportOutcome {
+    bool ok = false;
+    bool cancelled = false;
+    std::string error;
+    OutputKind kind = OutputKind::raw;
+    std::string folder;                                      // published folder
+    std::vector<std::pair<std::string, std::string>> files;  // label, file name
+    ExportSettings settings;
 };
 
 class AppController {
 public:
-    ~AppController(); // cancels and joins a running separation
+    ~AppController(); // cancels and joins running jobs
 
     // ---- setup -------------------------------------------------------------
     // Build the immutable app catalog (Balanced default + Stem Fission on
     // demand) and derive the first-run / Models screen via availability core.
     void setup_catalog();
     SetupModel setup_model() const;
-    // Import an installed catalog model's AvailabilityView for the Models screen.
     std::string ensure_balanced_available(); // returns "" on success or reason
     bool balanced_installed() const;         // a verified active version exists
     std::string install_balanced();          // offline from a local source dir
@@ -66,36 +113,60 @@ public:
     // ---- import / review ----------------------------------------------------
     // Import a local file (enforces default 120-min cap unless unlimited).
     // Returns empty string on success, or a specific, actionable error (FR-002).
+    // A failed import keeps the current recording.
     std::string import_local(const std::string& path, bool unlimited);
-    bool has_recording() const { return review_.decoded_frames > 0; }
+    // The same in the background. on_imported gets the decoded file; the host
+    // then calls accept_import on its own thread.
+    void start_import(const std::string& path, bool unlimited);
+    void cancel_import() { cancel_import_.store(true); }
+    std::function<void(std::shared_ptr<LocalImportResult>)> on_imported;
+    std::string accept_import(LocalImportResult&& res, bool unlimited);
+
+    bool has_recording() const { return recording_ != nullptr; }
+    void clear_recording();
     const ReviewModel& review() const { return review_; }
     void set_destination(const std::string& d) { review_.destination = d; }
+    void set_unlimited(bool u) { review_.unlimited = u; }
+    // 4: vocals, drums, bass, other. 2: vocals and everything else combined.
+    void set_mode(int parts);
 
     // ---- separation ----------------------------------------------------------
     void start_separation();
     void cancel() { cancel_.store(true, std::memory_order_relaxed); }
     bool separating() const { return separating_.load(std::memory_order_relaxed); }
+    AppProgress last_progress() const; // of the running or last job
+    JobOutcome last_outcome() const { return outcome_.load(); }
 
-    // Async progress + terminal-result callbacks (host bounces to message thread).
     std::function<void(const AppProgress&)> on_progress;
+    // `ok` is about this job; a previous result may exist even when it failed.
     std::function<void(bool ok, const std::string& message)> on_terminated;
 
-    // Result after a successful separation.
-    bool has_stems() const { return stems_.has_value(); }
-    const StemSet& stems() const { return *stems_; }
+    // The last completed separation, or null.
+    std::shared_ptr<const StemResult> result() const;
+    bool has_stems() const { return result() != nullptr; }
 
     // ---- audition -----------------------------------------------------------
     AuditionMix& audition() { return audition_; }
     // Load the completed stems (and the original timeline) as full-length
-    // aligned buffers for the mixer/waveforms.
+    // aligned stereo buffers.
     std::vector<StemBuffer> load_stem_buffers(std::string& err) const;
     std::optional<std::vector<float>> original_timeline(std::string& err) const;
 
     // ---- export --------------------------------------------------------------
     ExportSettings settings() const { return settings_; }
     void set_settings(ExportSettings s) { settings_ = s; }
-    // Export the selected stems OR the current mix render. Returns "" on
-    // success (publishing into destination_parent/<name>) or an error string.
+    ExportRequest make_export(OutputKind kind, std::vector<std::string> labels,
+                              const std::string& destination) const;
+    // Runs one export to completion. Existing files are never replaced.
+    ExportOutcome run_export(const ExportRequest& req) const;
+    // The same in the background, reported through on_exported.
+    void start_export(ExportRequest req);
+    void cancel_export() { cancel_export_.store(true); }
+    bool exporting() const { return exporting_.load(); }
+    std::function<void(const ExportOutcome&)> on_exported;
+
+    // Export every stem OR the current mix render. Returns "" on success or an
+    // error string.
     std::string export_stems(const std::string& destination);
     std::string export_mix(const std::string& destination);
 
@@ -103,41 +174,53 @@ public:
     void set_paths(const AppPaths& p) { paths_ = p; }
     const AppPaths& paths() const { return paths_; }
     const Catalog& catalog() const { return catalog_; }
-    std::string last_error() const { return last_error_; }
+    std::string last_error() const;
     std::string last_published() const { return last_published_; }
 
 private:
-    // Convert to the model rate, run the worker, convert the stems back.
-    SeparationResult separate_recording(SeparationRequest req);
-    // Settings with the source rate of the current recording.
-    ExportSettings export_settings() const;
-
-    // Resolve the Balanced "Ready"/"Install" row from catalog + installation.
-    AvailabilityView balanced_availability() const;
+    struct Job {
+        std::shared_ptr<const Recording> recording;
+        SeparationRequest request;
+        int parts = 4;
+    };
+    // Convert to the model rate, run the worker, convert the stems back, combine
+    // for two parts, and check that every part lines up.
+    SeparationResult separate_recording(Job& job, StemResult& out);
+    void report(const std::string& stage, std::uint64_t done, std::uint64_t total);
+    std::string export_now(OutputKind kind, const std::string& destination);
 
     AppPaths paths_;
     Catalog catalog_;
     Installation balanced_install_;
     bool setup_deferred_ = false;
 
-    // staged decoded source (authoritative timeline, frame count/rate/channels)
-    std::string source_name_;
     ReviewModel review_;
-    LocalImportResult imported_;
+    std::shared_ptr<const Recording> recording_;
+    std::atomic<bool> cancel_import_{false};
+    std::thread import_thread_;
 
     std::atomic<bool> separating_{false};
     std::atomic<bool> cancel_{false};
+    std::atomic<JobOutcome> outcome_{JobOutcome::none};
     std::thread separation_thread_;
-    std::optional<StemSet> stems_;
-    std::vector<std::string> stem_labels_;
+    std::uint64_t job_seq_ = 0;
+
+    mutable std::mutex state_mutex_; // result_, progress_, last_error_
+    std::shared_ptr<const StemResult> result_;
+    AppProgress progress_;
+    std::string last_error_;
 
     AuditionMix audition_{std::vector<std::string>{}};
     ExportSettings settings_;
-
-    std::string last_error_;
+    std::atomic<bool> exporting_{false};
+    std::atomic<bool> cancel_export_{false};
+    std::thread export_thread_;
+    mutable std::atomic<std::uint64_t> staging_seq_{0};
     std::string last_published_;
-    std::uint64_t staging_seq_ = 0;
 };
+
+// Delete job folders left in `scratch` by app processes that no longer run.
+void remove_stale_jobs(const std::filesystem::path& scratch);
 
 } // namespace mm
 

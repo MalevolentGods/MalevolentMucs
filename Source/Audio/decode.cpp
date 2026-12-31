@@ -17,9 +17,10 @@ extern "C" {
 
 namespace mm {
 
-DecodedTrack decode_media(const std::filesystem::path& path) {
+DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<bool>* cancel) {
     DecodedTrack out;
 #if !defined(MM_HAVE_FFMPEG)
+    (void)cancel;
     out.error = DecodeError::unsupported;
     out.message = "media decoding unavailable (FFmpeg not linked)";
     return out;
@@ -121,8 +122,9 @@ DecodedTrack decode_media(const std::filesystem::path& path) {
         saw_data = true;
     };
 
+    auto cancelled = [&] { return cancel && cancel->load(std::memory_order_relaxed); };
     int ret = 0;
-    while (av_read_frame(fmt, pkt) >= 0) {
+    while (!cancelled() && av_read_frame(fmt, pkt) >= 0) {
         if (pkt->stream_index == stream_idx) {
             ret = avcodec_send_packet(dec, pkt);
             if (ret < 0 && ret != AVERROR(EAGAIN)) { av_packet_unref(pkt); break; }
@@ -145,7 +147,11 @@ DecodedTrack decode_media(const std::filesystem::path& path) {
         av_frame_unref(frame);
     }
 
-    if (!saw_data || total_frames == 0) {
+    if (cancelled()) {
+        out.samples.clear();
+        out.error = DecodeError::cancelled;
+        out.message = "cancelled";
+    } else if (!saw_data || total_frames == 0) {
         out.error = frame_error ? DecodeError::corrupt : DecodeError::no_audio;
         out.message = frame_error ? "audio decode failed" : "no decodable audio samples";
     } else {

@@ -13,6 +13,7 @@
 
 #include "Protocol/frames.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -28,6 +29,7 @@ enum class DecodeError {
     corrupt,           // malformed media
     too_many_channels, // not mono/stereo
     io,                // read failure
+    cancelled,         // the caller asked to stop
 };
 
 struct DecodedTrack {
@@ -43,7 +45,9 @@ struct DecodedTrack {
 
 // Decode `path` into raw interleaved float samples. The return `.ok` is true
 // for a valid finite nonempty mono/stereo track. Source file is opened read-only.
-DecodedTrack decode_media(const std::filesystem::path& path);
+// Decoding stops soon after `cancel` becomes true.
+DecodedTrack decode_media(const std::filesystem::path& path,
+                          const std::atomic<bool>* cancel = nullptr);
 
 } // namespace mm
 

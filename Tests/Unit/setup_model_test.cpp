@@ -1,5 +1,5 @@
 // setup_model_test.cpp - first-run setup model (T056; FR-006). GUI build only.
-#include "setup_view.h"
+#include "App/models.h"
 
 #include <cstdio>
 #include <string>

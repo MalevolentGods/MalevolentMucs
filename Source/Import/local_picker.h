@@ -12,6 +12,7 @@
 
 #include "Protocol/frames.h"
 
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -29,6 +30,7 @@ enum class LocalImportState {
     no_audio,         // no decodable audio track
     too_many_channels,// not mono/stereo
     over_default_limit, // longer than 120 min (offer Unlimited/new source)
+    cancelled,        // the user stopped the import
     invalid,          // other invalid input
 };
 
@@ -50,7 +52,8 @@ struct LocalImportResult {
 // true, the decoded timeline is retained in `samples` for downstream staging.
 LocalImportResult import_local_file(const std::filesystem::path& path,
                                     bool allow_unlimited = false,
-                                    bool store = true);
+                                    bool store = true,
+                                    const std::atomic<bool>* cancel = nullptr);
 
 // Convenience: is this state recoverable by choosing a different file (vs a
 // hard failure)? Always true per FR-002 "how to choose another."

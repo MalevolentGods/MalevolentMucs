@@ -6,7 +6,7 @@
 //   - Rates offered: Match Source, 44.1, 48, 88.2, 96 kHz.
 //   - WAV depth: 16-bit int, 24-bit int, 32-bit float (float WAV offered).
 //   - FLAC depth: 16-bit, 24-bit only (32-bit float FLAC is invalid and thus
-//     not offered); FLAC encoding currently returns an honest "requires FFmpeg"
+//     not offered); builds without the FLAC encoder return an error
 //     error (research §4) rather than a bogus file.
 //   - All files in one export share the same settings.
 //   - Export length derives from the decoded timeline, and RF64 is selected when
@@ -62,7 +62,6 @@ int main() {
     }
 
     // ---- WAV depth matrix: 16/24 int + 32-bit float, Match Source ----------
-    // (rate conversion to non-source rates requires FFmpeg resampling; see below)
     {
         const ExportDepth depths[] = {ExportDepth::bit16, ExportDepth::bit24, ExportDepth::bit32_float};
         for (ExportDepth depth : depths) {
@@ -82,16 +81,22 @@ int main() {
         }
     }
 
-    // ---- Rate conversion (non-source) is rejected until FFmpeg resampling ----
-    {
-        ExportSettings s; s.source_rate = 44100; s.depth = ExportDepth::bit24;
-        s.target_rate = 96000; // would require resampling
-        fs::path stg = wd / "conv"; fs::create_directories(stg, ec);
-        std::vector<RawTarget> t = {{"vocals", stem_in, stg / "vocals.wav"}};
-        ExportResult r;
-        CHECK(!write_export_files(s, N, t, stg, r)); // honest: no silent misalignment
-        CHECK(!r.message.empty());
-    }
+    // ---- Every rate, format and depth gives the exact length (SC-011) --------
+    for (FrameRate rate : {44100, 48000, 88200, 96000})
+        for (ExportFormat format : {ExportFormat::wav, ExportFormat::flac})
+            for (ExportDepth depth : {ExportDepth::bit16, ExportDepth::bit24, ExportDepth::bit32_float}) {
+                ExportSettings s; s.source_rate = 44100; s.target_rate = rate; s.format = format; s.depth = depth;
+                const bool flac = format == ExportFormat::flac;
+                const bool possible = s.valid() && (!flac || flac_export_available())
+                                      && (rate == 44100 || rate_conversion_available());
+                fs::path stg = wd / "matrix"; fs::remove_all(stg, ec); fs::create_directories(stg, ec);
+                std::vector<RawTarget> t = {{"vocals", stem_in, stg / (flac ? "vocals.flac" : "vocals.wav")}};
+                const FrameCount out_frames = export_length(N, 44100, rate);
+                ExportResult r;
+                CHECK(write_export_files(s, out_frames, t, stg, r) == possible);
+                if (possible) CHECK(verify_export(t, rate, out_frames, 2).ok);
+                else CHECK(!r.message.empty()); // honest: no silent misalignment
+            }
 
     // ---- FLAC: 32-bit float invalid; only 16/24 offered; honest error -------
     {
@@ -101,14 +106,6 @@ int main() {
         CHECK(s16.valid());
         ExportSettings sf;  sf.format = ExportFormat::flac; sf.depth = ExportDepth::bit32_float;
         CHECK(!sf.valid()); // FLAC never offers 32-bit float
-
-        // FLAC export returns an honest error until FFmpeg is linked (research §4).
-        fs::path stg = wd / "flac"; fs::create_directories(stg, ec);
-        std::vector<RawTarget> t = {{"vocals", stem_in, stg / "vocals.flac"}};
-        ExportResult r;
-        CHECK(!write_export_files(s24, N, t, stg, r));
-        CHECK(!r.ok);
-        CHECK(!r.message.empty());
     }
 
     // ---- Same settings shared across a set (FR-011) -------------------------

@@ -16,7 +16,8 @@ bool can_choose_another(LocalImportState s) {
 }
 
 LocalImportResult import_local_file(const std::filesystem::path& path,
-                                    bool allow_unlimited, bool store) {
+                                    bool allow_unlimited, bool store,
+                                    const std::atomic<bool>* cancel) {
     LocalImportResult out;
     std::error_code ec;
 
@@ -35,7 +36,12 @@ LocalImportResult import_local_file(const std::filesystem::path& path,
 
     out.display_name = path.filename().string();
 
-    DecodedTrack dt = decode_media(path);
+    DecodedTrack dt = decode_media(path, cancel);
+    if (dt.error == DecodeError::cancelled) {
+        out.state = LocalImportState::cancelled;
+        out.reason = "Import cancelled.";
+        return out;
+    }
     if (!dt.ok) {
         switch (dt.error) {
             case DecodeError::no_audio:

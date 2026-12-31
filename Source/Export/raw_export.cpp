@@ -1,16 +1,24 @@
-// raw_export.cpp - WAV (incl. RF64) export encoder (T030, FR-011/FR-012).
+// raw_export.cpp - WAV (incl. RF64) and FLAC export encoder (T030, FR-011/FR-012).
 //
-// Dependency-free WAV writer incl. RF64 for >4 GiB. FLAC export requires the
-// FFmpeg media path (research.md §4 / plan.md), which is not yet linked; until
-// then FLAC export returns a clear, honest error rather than a bogus file.
+// Dependency-free WAV writer incl. RF64 for >4 GiB. FLAC uses JUCE's encoder,
+// which only GUI builds link; rate conversion uses FFmpeg's swresample. Builds
+// without them return a clear error instead of a wrong file.
 //
 // Never normalizes stems individually; raw exports carry the source samples
 // unchanged. Identical settings (format/rate/depth) across a set.
 #include "Export/raw_export.h"
 
+#include "Audio/resample.h"
+
+#if defined(MM_HAVE_JUCE_FLAC)
+#include <juce_audio_formats/juce_audio_formats.h>
+#endif
+
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 
@@ -57,15 +65,49 @@ std::uint32_t sample_bits(float x, ExportDepth d) {
 
 void append_sample(std::vector<std::uint8_t>& out, float x, ExportDepth d) {
     if (is_float(d)) {
-        float f = std::clamp(x, -1.0f, 1.0f);
-        std::uint32_t bits;
-        std::memcpy(&bits, &f, sizeof bits);
+        std::uint32_t bits; // float carries peaks over full scale unchanged
+        std::memcpy(&bits, &x, sizeof bits);
         put_le32(out, bits);
         return;
     }
     std::uint32_t v = sample_bits(x, d);
     int bps = bytes_per_sample(d);
     for (int i = 0; i < bps; ++i) out.push_back(static_cast<std::uint8_t>((v >> (8 * i)) & 0xff));
+}
+
+bool write_one_flac(const ChannelData& data, FrameRate rate, ExportDepth depth,
+                    const std::filesystem::path& out, std::string& err) {
+#if !defined(MM_HAVE_JUCE_FLAC)
+    (void)data; (void)rate; (void)depth; (void)out;
+    err = "FLAC export is not part of this build.";
+    return false;
+#else
+    juce::File file(juce::String::fromUTF8(out.string().c_str()));
+    auto stream = std::make_unique<juce::FileOutputStream>(file);
+    if (stream->failedToOpen()) { err = "cannot open output file: " + out.string(); return false; }
+    juce::FlacAudioFormat format;
+    const int bits = depth == ExportDepth::bit16 ? 16 : 24;
+    std::unique_ptr<juce::AudioFormatWriter> writer(format.createWriterFor(
+        stream.get(), static_cast<double>(rate), static_cast<unsigned>(data.channels), bits, {}, 0));
+    if (!writer) { err = "FLAC cannot store " + std::to_string(rate) + " Hz."; return false; }
+    stream.release(); // owned by the writer
+
+    // Same sample values as the WAV writer, left-justified as JUCE expects.
+    constexpr std::size_t kChunk = 4096;
+    const std::size_t channels = static_cast<std::size_t>(data.channels);
+    const std::size_t frames = data.samples.size() / channels;
+    std::vector<int> planes[2] = {std::vector<int>(kChunk), std::vector<int>(kChunk)};
+    for (std::size_t pos = 0; pos < frames; pos += kChunk) {
+        const std::size_t n = std::min(kChunk, frames - pos);
+        for (std::size_t c = 0; c < channels; ++c)
+            for (std::size_t i = 0; i < n; ++i)
+                planes[c][i] = static_cast<int>(
+                    sample_bits(data.samples[(pos + i) * channels + c], depth) << (32 - bits));
+        const int* ptrs[3] = {planes[0].data(), channels > 1 ? planes[1].data() : nullptr, nullptr};
+        if (!writer->write(ptrs, static_cast<int>(n))) { err = "write failed: " + out.string(); return false; }
+    }
+    return true;
+#endif
 }
 
 } // namespace
@@ -142,26 +184,77 @@ bool write_one_wav(const ChannelData& data, FrameRate rate, ExportDepth depth,
     return true;
 }
 
+bool flac_export_available() {
+#if defined(MM_HAVE_JUCE_FLAC)
+    return true;
+#else
+    return false;
+#endif
+}
+
+bool rate_conversion_available() {
+#if defined(MM_HAVE_FFMPEG)
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::string depth_text(ExportDepth d) {
+    switch (d) {
+        case ExportDepth::bit16: return "16-bit";
+        case ExportDepth::bit32_float: return "32-bit float";
+        case ExportDepth::bit24: break;
+    }
+    return "24-bit";
+}
+
+bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
+                      FrameCount frame_count, const std::filesystem::path& out,
+                      std::string& err, float* overflow_db) {
+    if (overflow_db) *overflow_db = 0.0f;
+    if (!settings.valid()) { err = "FLAC cannot use 32-bit float depth"; return false; }
+    if (settings.format == ExportFormat::flac && !flac_export_available()) {
+        err = "FLAC export is not part of this build.";
+        return false;
+    }
+
+    const FrameRate rate = settings.resolved_rate();
+    ChannelData converted;
+    const ChannelData* src = &data;
+    if (rate != settings.source_rate) {
+        converted.channels = 2;
+        if (data.channels != 2) { err = "rate conversion needs stereo audio"; return false; }
+        if (!resample_stereo(data.samples, settings.source_rate, rate, frame_count,
+                             converted.samples, err))
+            return false;
+        src = &converted;
+    }
+
+    if (!is_float(settings.depth)) {
+        float peak = 0.0f;
+        for (float s : src->samples) peak = std::max(peak, std::fabs(s));
+        if (peak > 1.0f) {
+            const float over = std::max(0.1f, std::ceil(200.0f * std::log10(peak)) / 10.0f);
+            if (overflow_db) *overflow_db = over;
+            char db[32];
+            std::snprintf(db, sizeof db, "%.1f dB", static_cast<double>(over));
+            err = "peaks " + std::string(db) + " over full scale, so " + depth_text(settings.depth) +
+                  " would clip.";
+            return false;
+        }
+    }
+    return settings.format == ExportFormat::flac
+               ? write_one_flac(*src, rate, settings.depth, out, err)
+               : write_one_wav(*src, rate, settings.depth, out, err);
+}
+
 bool write_export_files(const ExportSettings& settings, FrameCount frame_count,
                         const std::vector<RawTarget>& targets,
                         const std::filesystem::path& staging_dir,
                         ExportResult& result) {
     if (!settings.valid()) {
         result.message = "FLAC cannot use 32-bit float depth";
-        return false;
-    }
-    if (settings.format == ExportFormat::flac) {
-        // FLAC requires the FFmpeg media path (research.md §4). Not linked yet.
-        result.message = "FLAC export requires FFmpeg (not linked)";
-        return false;
-    }
-    // Rate conversion requires resampling (FFmpeg/libswresample, research §4).
-    // Until the media path is linked, only Match Source (same rate) is supported;
-    // silently writing source-length samples at another rate would misalign the
-    // timeline (FR-012), so we reject it honestly instead.
-    if (settings.target_rate.has_value() && *settings.target_rate != settings.source_rate) {
-        result.message = "rate conversion to " + std::to_string(*settings.target_rate)
-                       + " Hz requires FFmpeg resampling (not linked)";
         return false;
     }
     std::error_code ec;
@@ -185,8 +278,12 @@ bool write_export_files(const ExportSettings& settings, FrameCount frame_count,
         for (float s : cd.samples) if (!std::isfinite(s)) { result.message = "non-finite sample in stem"; return false; }
 
         std::string err;
-        if (!write_one_wav(cd, settings.resolved_rate(), settings.depth, t.output, err)) {
-            result.message = err;
+        float over = 0.0f;
+        if (!write_audio_file(cd, settings, frame_count, t.output, err, &over)) {
+            std::string label = t.label;
+            if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+            result.message = over > 0.0f ? label + " " + err + " Choose WAV at 32-bit float to keep it intact."
+                                         : err;
             return false;
         }
     }

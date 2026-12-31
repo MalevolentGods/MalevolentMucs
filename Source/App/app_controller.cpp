@@ -1,8 +1,8 @@
 // app_controller.cpp - offline-capable desktop workflow controller.
 #include "App/app_controller.h"
 
+#include "Audio/peaks.h"
 #include "Audio/resample.h"
-#include "Audio/timeline.h"
 #include "Export/mix_render.h"
 #include "Export/publish.h"
 #include "Export/raw_export.h"
@@ -10,10 +10,12 @@
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
 
-#include <chrono>
+#include <algorithm>
+#include <cerrno>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <sstream>
 #include <thread>
 
 #include <unistd.h>
@@ -25,7 +27,11 @@ namespace {
 // reads model_root/demucs.ggml).
 constexpr const char* kBalancedKey = "balanced";
 constexpr const char* kBalancedFile = "demucs.ggml";
+constexpr const char* kBalancedName = "Balanced";
+constexpr std::uint64_t kBalancedBytes = 83994361; // docs/models/balanced_manifest.md
 constexpr FrameRate kModelRate = 44100; // HTDemucs input and output rate
+constexpr std::size_t kPeakBins = 4096;
+const char* const kPartOrder[] = {"vocals", "drums", "bass", "other"};
 
 bool has_file(const std::filesystem::path& p, bool is_dir = false) {
     std::error_code ec;
@@ -95,11 +101,66 @@ std::string publish_unique(StagedExport& staging, const std::filesystem::path& d
     return "";
 }
 
+// Interleaved stereo view of a recording.
+std::vector<float> stereo_samples(const Recording& r) {
+    if (r.channels == 2) return r.samples;
+    std::vector<float> out;
+    out.reserve(r.samples.size() * 2);
+    for (float v : r.samples) { out.push_back(v); out.push_back(v); }
+    return out;
+}
+
+// Sum equally long f32 files into `out`.
+bool sum_f32_files(const std::vector<std::filesystem::path>& inputs, const std::filesystem::path& out) {
+    std::vector<std::ifstream> in;
+    for (auto& p : inputs) in.emplace_back(p, std::ios::binary);
+    std::ofstream f(out, std::ios::binary | std::ios::trunc);
+    std::vector<float> sum(65536), part(65536);
+    while (f) {
+        std::streamsize got = 0;
+        std::fill(sum.begin(), sum.end(), 0.0f);
+        for (std::size_t i = 0; i < in.size(); ++i) {
+            in[i].read(reinterpret_cast<char*>(part.data()),
+                       static_cast<std::streamsize>(part.size() * sizeof(float)));
+            if (i > 0 && in[i].gcount() != got) return false;
+            got = in[i].gcount();
+            for (std::size_t k = 0; k < static_cast<std::size_t>(got) / sizeof(float); ++k) sum[k] += part[k];
+        }
+        if (got == 0) return true;
+        f.write(reinterpret_cast<const char*>(sum.data()), got);
+    }
+    return false;
+}
+
 std::string export_base_name(const std::string& source_name) {
     return sanitize_base_name(std::filesystem::path(source_name).stem().string());
 }
 
 } // namespace
+
+StemResult::~StemResult() {
+    std::error_code ec;
+    if (!dir.empty()) std::filesystem::remove_all(dir, ec);
+}
+
+std::vector<std::string> StemResult::labels() const {
+    std::vector<std::string> out;
+    for (auto& lf : set.label_to_file) out.push_back(lf.first);
+    return out;
+}
+
+void remove_stale_jobs(const std::filesystem::path& scratch) {
+    // Folder names are job-<pid>-<n>, see start_separation().
+    std::error_code ec;
+    std::vector<std::filesystem::path> stale;
+    for (auto& e : std::filesystem::directory_iterator(scratch, ec)) {
+        const std::string name = e.path().filename().string();
+        if (name.rfind("job-", 0) != 0 || !e.is_directory(ec) || e.is_symlink(ec)) continue;
+        const long pid = std::strtol(name.c_str() + 4, nullptr, 10);
+        if (pid > 0 && ::kill(static_cast<::pid_t>(pid), 0) != 0 && errno == ESRCH) stale.push_back(e.path());
+    }
+    for (auto& p : stale) std::filesystem::remove_all(p, ec);
+}
 
 void AppController::setup_catalog() {
     // The signed catalog is immutable-ish here: Balanced is the default; Stem
@@ -112,7 +173,7 @@ void AppController::setup_catalog() {
     balanced.family = EngineFamily::balanced;
     balanced.format = "htdemucs-f32";
     balanced.files.push_back({ "separator", kBalancedFile, 0 /*bytes resolved at install*/, "offline" });
-    balanced.total_bytes = 0;
+    balanced.total_bytes = kBalancedBytes;
     balanced.rate = 44100;
     balanced.channels = 2;
     balanced.labels = { "vocals", "drums", "bass", "other" };
@@ -125,22 +186,7 @@ void AppController::setup_catalog() {
     c.add(balanced);
     add_stem_fission_entries(c);
     catalog_ = c;
-}
-
-AvailabilityView AppController::balanced_availability() const {
-    const ModelEntry* e = catalog_.find_id(kBalancedKey);
-    AvailabilityView v;
-    if (!e) { v.explanation = "Balanced model not present in the catalog."; return v; }
-    v.model_id = e->id;
-    v.version = e->version;
-    v.download_bytes = std::nullopt; // offline; no advertised HTTP size
-    v.has_clearance = !e->clearance_record.empty();
-    v.install_offered = true;
-    v.state = balanced_install_.state;
-    // Offline readiness is derived from the verified model root being present.
-    v.offline_ready = balanced_install_.is_active();
-    v.explanation = v.offline_ready ? "ready offline" : "requires install";
-    return v;
+    set_mode(4);
 }
 
 std::string AppController::ensure_balanced_available() {
@@ -148,8 +194,7 @@ std::string AppController::ensure_balanced_available() {
     // The model_root is the verified, read-only root containing demucs.ggml.
     std::filesystem::path root(paths_.model_root);
     if (root.empty() || !has_file(root / kBalancedFile)) {
-        return "The Balanced model was not found. Set MM_MODEL_ROOT to the "
-               "verified model directory (containing " + std::string(kBalancedFile) + ").";
+        return std::string("The Balanced model (") + kBalancedFile + ") was not found.";
     }
     if (!balanced_install_.is_active()) {
         // Full offline state chain (constitution IV / FR-006): deferral transfers
@@ -175,279 +220,433 @@ std::string AppController::install_balanced() {
 
 SetupModel AppController::setup_model() const {
     SetupModel m;
-    {
-        SetupModelEntry e;
-        e.model_id = "balanced";
-        e.version = "r1";
-        e.download_bytes = std::nullopt;
-        e.modes = { 2, 4 };
-        e.install_offered = true;
-        e.installed = balanced_install_.is_active();
-        e.status = e.installed ? "installed" : "offline source available";
-        e.parts_text = "2, 4";
-        m.models.push_back(std::move(e));
-    }
-    // On-demand Stem Fission variants (show; installation is a later operation).
-    for (const std::string& id : { "stem-fission-v1-small", "stem-fission-v1-large" }) {
+    auto add = [&](const char* id, const char* name) -> SetupModelEntry* {
         const ModelEntry* e = catalog_.find_id(id);
-        if (!e) continue;
-        SetupModelEntry se;
-        se.model_id = e->id;
-        se.version = e->version;
-        if (e->total_bytes)
-            se.download_bytes = e->total_bytes;
-        se.modes = e->modes;
-        se.install_offered = false; // not wired for offline install in this UI
-        se.installed = false;
-        se.status = "on-demand (requires distribution clearance review)";
-        se.parts_text = "2, 4";
-        m.models.push_back(std::move(se));
+        if (!e) return nullptr;
+        SetupModelEntry s;
+        s.model_id = e->id;
+        s.display_name = name;
+        s.version = e->version;
+        if (e->total_bytes) s.download_bytes = e->total_bytes;
+        s.modes = e->modes;
+        s.parts_text = "2 or 4 parts";
+        m.models.push_back(std::move(s));
+        return &m.models.back();
+    };
+    if (auto* b = add(kBalancedKey, kBalancedName)) {
+        b->install_offered = true; // activates the copy on this Mac
+        b->installed = balanced_install_.is_active();
+        b->status = b->installed ? "Installed" : "Not installed";
     }
+    // The Stem Fission engine and downloads do not exist yet.
+    for (auto [id, name] : {std::pair{"stem-fission-v1-small", "Stem Fission Small"},
+                            std::pair{"stem-fission-v1-large", "Stem Fission Large"}})
+        if (auto* e = add(id, name)) e->status = "Not available yet";
     m.initial_choice = setup_deferred_ ? SetupDecision::later : SetupDecision::install;
     m.completed = setup_deferred_ || balanced_installed();
     return m;
 }
 
+// ---- import ------------------------------------------------------------------
+
 std::string AppController::import_local(const std::string& path, bool unlimited) {
-    if (separating_.load()) return "A separation is running. Cancel it before importing another file.";
-    bool store = true;
-    auto res = mm::import_local_file(path, unlimited, store);
-    if (!res.ok) return res.reason;
-    imported_ = res;
-    source_name_ = res.display_name;
-    review_.source_name = res.display_name;
-    review_.decoded_frames = res.decoded_frames.value_or(0);
-    review_.sample_rate = res.sample_rate.value_or(0);
-    review_.unlimited = unlimited;
-    review_.model_key = kBalancedKey;
-    review_.mode = 4;
-    review_.expected_parts = { "vocals", "drums", "bass", "other" };
-    review_.default_destination = paths_.export_dir.string();
-    review_.destination = review_.default_destination;
-    return "";
+    if (separating()) return "A separation is running. Cancel it before importing another file.";
+    return accept_import(mm::import_local_file(path, unlimited), unlimited);
 }
 
-AppController::~AppController() {
-    cancel();
-    if (separation_thread_.joinable()) separation_thread_.join();
-}
-
-void AppController::start_separation() {
-    if (separating_.load() || !has_recording()) return;
-    if (separation_thread_.joinable()) separation_thread_.join(); // previous, finished job
-    if (stems_) stems_.reset();
-    std::error_code ec;
-    std::filesystem::create_directories(paths_.scratch_dir, ec);
-
-    if (imported_.samples.empty() || review_.sample_rate == 0) {
-        last_error_ = "No decodable audio to separate.";
-        if (on_terminated) on_terminated(false, last_error_);
-        return;
-    }
-
-    cancel_.store(false);
-    separating_.store(true);
-
-    SeparationRequest req;
-    req.worker_path = paths_.worker_path;
-    req.work_dir = paths_.scratch_dir.string();
-    req.model_root = paths_.model_root;
-    req.job_id = "app-1";
-    req.input = "input.f32";
-    req.model_key = kBalancedKey;
-    req.revision = "balanced-r1";
-    req.mode = review_.mode > 0 ? review_.mode : 4;
-    req.threads = 1;
-    req.shift_frames = 0;
-
-    separation_thread_ = std::thread([this, req]() {
-        SeparationResult res;
+void AppController::start_import(const std::string& path, bool unlimited) {
+    cancel_import_.store(true);
+    if (import_thread_.joinable()) import_thread_.join();
+    cancel_import_.store(false);
+    import_thread_ = std::thread([this, path, unlimited] {
+        auto res = std::make_shared<LocalImportResult>();
         try {
-            res = separate_recording(req);
+            *res = mm::import_local_file(path, unlimited, true, &cancel_import_);
         } catch (const std::exception&) {
-            res.status = SeparationStatus::failed;
-            res.message = "Separation failed: not enough memory or disk space.";
+            res->ok = false;
+            res->reason = "There is not enough memory to open this file.";
         }
-        std::error_code rm;
-        std::filesystem::remove(paths_.scratch_dir / req.input, rm);
-
-        std::string msg;
-        if (res.status == SeparationStatus::complete && res.stems) {
-            // Store the validated immutable set. Audition/export read from the
-            // scratch dir via load_stem_buffers().
-            stems_ = std::move(*res.stems);
-            // Rebuild audition channels for the fresh set's labels.
-            stem_labels_.clear();
-            for (auto& lb : stems_->label_to_file) stem_labels_.push_back(lb.first);
-            audition_ = AuditionMix(stem_labels_);
-            msg = "Separation complete (" + std::to_string(stems_->count) + " parts).";
-        } else {
-            msg = res.message.empty() ? "Separation failed." : res.message;
-            last_error_ = msg;
-        }
-        separating_.store(false);
-        if (on_terminated) on_terminated(stems_.has_value(), msg);
+        if (on_imported) on_imported(res);
     });
 }
 
-SeparationResult AppController::separate_recording(SeparationRequest req) {
+std::string AppController::accept_import(LocalImportResult&& res, bool unlimited) {
+    if (!res.ok) return res.reason;
+    auto rec = std::make_shared<Recording>();
+    rec->name = res.display_name;
+    rec->frames = res.decoded_frames.value_or(0);
+    rec->rate = res.sample_rate.value_or(0);
+    rec->channels = res.channels;
+    rec->samples = std::move(res.samples);
+
+    review_.source_name = rec->name;
+    review_.decoded_frames = rec->frames;
+    review_.sample_rate = rec->rate;
+    review_.channels = rec->channels;
+    review_.unlimited = unlimited;
+    review_.model_key = kBalancedKey;
+    set_mode(review_.mode);
+    review_.default_destination = paths_.export_dir.string();
+    if (review_.destination.empty()) review_.destination = review_.default_destination;
+    recording_ = std::move(rec);
+    return "";
+}
+
+void AppController::clear_recording() {
+    recording_.reset();
+    review_.source_name.clear();
+    review_.decoded_frames = review_.sample_rate = 0;
+    review_.channels = 0;
+}
+
+void AppController::set_mode(int parts) {
+    review_.mode = parts == 2 ? 2 : 4;
+    if (parts == 2) review_.expected_parts = {"vocals", "accompaniment"};
+    else review_.expected_parts.assign(std::begin(kPartOrder), std::end(kPartOrder));
+}
+
+// ---- separation --------------------------------------------------------------
+
+AppController::~AppController() {
+    cancel();
+    cancel_import();
+    cancel_export();
+    for (auto* t : {&separation_thread_, &import_thread_, &export_thread_})
+        if (t->joinable()) t->join();
+}
+
+void AppController::report(const std::string& stage, std::uint64_t done, std::uint64_t total) {
+    AppProgress p{stage, done, total};
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        progress_ = p;
+    }
+    if (on_progress) on_progress(p);
+}
+
+AppProgress AppController::last_progress() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return progress_;
+}
+
+std::string AppController::last_error() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return last_error_;
+}
+
+std::shared_ptr<const StemResult> AppController::result() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return result_;
+}
+
+void AppController::start_separation() {
+    if (separating() || !recording_) return;
+    if (separation_thread_.joinable()) separation_thread_.join(); // previous, finished job
+
+    cancel_.store(false);
+    outcome_.store(JobOutcome::none);
+    separating_.store(true);
+
+    // Each job works in its own folder, so the previous result stays intact.
+    auto out = std::make_shared<StemResult>();
+    out->dir = paths_.scratch_dir / ("job-" + std::to_string(::getpid()) + "-" + std::to_string(++job_seq_));
+
+    Job job;
+    job.recording = recording_;
+    job.parts = review_.mode;
+    SeparationRequest& req = job.request;
+    req.worker_path = paths_.worker_path;
+    req.work_dir = out->dir.string();
+    req.model_root = paths_.model_root;
+    req.job_id = "app-" + std::to_string(job_seq_);
+    req.input = "input.f32";
+    req.model_key = kBalancedKey;
+    req.revision = "balanced-r1";
+    req.mode = 4; // the engine always makes four; two parts are combined here
+    req.threads = 1;
+    req.shift_frames = 0;
+
+    separation_thread_ = std::thread([this, job, out]() mutable {
+        SeparationResult res;
+        try {
+            res = separate_recording(job, *out);
+        } catch (const std::exception&) {
+            res = {};
+            res.message = "Separation failed: not enough memory or disk space.";
+        }
+        if (res.status == SeparationStatus::complete && cancel_.load()) {
+            res.status = SeparationStatus::cancelled;
+            res.message = "Separation cancelled.";
+        }
+
+        const bool ok = res.status == SeparationStatus::complete;
+        const std::string msg = ok ? "Separation complete (" + std::to_string(out->set.count) + " parts)."
+                              : res.message.empty() ? "Separation failed." : res.message;
+        if (ok) {
+            audition_ = AuditionMix(out->labels());
+            audition_.set_total_frames(out->frames);
+        }
+        std::shared_ptr<const StemResult> finished = std::move(out);
+        {
+            std::lock_guard<std::mutex> lock(state_mutex_);
+            if (ok) result_.swap(finished);
+            else last_error_ = msg;
+        }
+        finished.reset(); // deletes the partial or replaced folder
+        outcome_.store(ok ? JobOutcome::complete
+                          : res.status == SeparationStatus::cancelled ? JobOutcome::cancelled
+                                                                      : JobOutcome::failed);
+        separating_.store(false);
+        if (on_terminated) on_terminated(ok, msg);
+    });
+}
+
+SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     SeparationResult fail;
     fail.status = SeparationStatus::failed;
-    const std::filesystem::path work(paths_.scratch_dir);
-    const FrameRate src_rate = review_.sample_rate;
-    const FrameCount src_frames = review_.decoded_frames;
+    const Recording& rec = *job.recording;
+    SeparationRequest& req = job.request;
+    const std::filesystem::path work = out.dir;
+
+    report("load", 0, 1);
+    std::error_code ec;
+    std::filesystem::create_directories(work, ec);
+    if (ec) { fail.message = "Could not create a working folder for the separation."; return fail; }
+
+    out.source_name = rec.name;
+    out.frames = rec.frames;
+    out.rate = rec.rate;
+    out.model_name = kBalancedName;
+    out.original = work / "original.f32";
 
     // Authoritative timeline -> headerless interleaved stereo f32 at the model
     // rate (contracts/worker.md: audio only by file, HTDemucs at 44.1 kHz).
-    std::vector<float> audio;
-    if (imported_.channels == 2) {
-        audio = imported_.samples;
-    } else {
-        audio.reserve(imported_.samples.size() * 2);
-        for (float s : imported_.samples) { audio.push_back(s); audio.push_back(s); }
-    }
+    std::vector<float> audio = stereo_samples(rec);
+    bool stored = write_f32(out.original, audio);
     req.rate = kModelRate;
-    req.frames = output_length(src_frames, src_rate, kModelRate);
-    if (src_rate != kModelRate) {
+    req.frames = output_length(rec.frames, rec.rate, kModelRate);
+    if (rec.rate != kModelRate) {
         std::vector<float> converted;
-        if (!resample_stereo(audio, src_rate, kModelRate, req.frames, converted, fail.message))
+        if (!resample_stereo(audio, rec.rate, kModelRate, req.frames, converted, fail.message))
             return fail;
         audio = std::move(converted);
     }
-    if (!write_f32(work / req.input, audio)) {
-        fail.message = "Could not stage the audio for separation.";
+    stored = stored && write_f32(work / req.input, audio);
+    if (!stored) {
+        fail.message = "Could not store the audio for separation. Check the free disk space.";
         return fail;
     }
     std::vector<float>().swap(audio);
 
     auto res = run_separation(req,
-        [&](const std::string& stage, std::uint64_t done, std::uint64_t total) {
-            if (on_progress) on_progress(AppProgress{ stage, done, total });
-        },
+        [&](const std::string& stage, std::uint64_t done, std::uint64_t total) { report(stage, done, total); },
         [&]() { return cancel_.load(std::memory_order_relaxed); });
-    if (res.status != SeparationStatus::complete || !res.stems || src_rate == kModelRate)
-        return res;
+    std::filesystem::remove(work / req.input, ec);
+    if (res.status != SeparationStatus::complete || !res.stems) return res;
+
+    auto& files = res.stems->label_to_file;
+    std::uint64_t step = 0;
+    const std::uint64_t steps = files.size() + static_cast<std::uint64_t>(job.parts);
+    report("check", step, steps);
+
+    auto order = [](const std::string& label) {
+        return std::find(std::begin(kPartOrder), std::end(kPartOrder), label) - std::begin(kPartOrder);
+    };
+    std::stable_sort(files.begin(), files.end(),
+                     [&](auto& a, auto& b) { return order(a.first) < order(b.first); });
 
     // Put the stems back on the recording's own timeline, so that audition and
     // export share the original rate and exact frame count.
-    for (auto& lb : res.stems->label_to_file) {
-        if (cancel_.load()) {
-            fail.status = SeparationStatus::cancelled;
-            fail.message = "Separation cancelled.";
-            return fail;
+    auto cancelled = [&] {
+        if (!cancel_.load()) return false;
+        fail.status = SeparationStatus::cancelled;
+        fail.message = "Separation cancelled.";
+        return true;
+    };
+    for (auto& lf : files) {
+        if (cancelled()) return fail;
+        if (rec.rate != kModelRate) {
+            std::vector<float> stem;
+            if (!resample_stereo(read_f32(work / lf.second), kModelRate, rec.rate, rec.frames,
+                                 stem, fail.message))
+                return fail;
+            if (!write_f32(work / lf.second, stem)) {
+                fail.message = "Could not store the separated parts. Check the free disk space.";
+                return fail;
+            }
         }
-        std::vector<float> stem;
-        if (!resample_stereo(read_f32(work / lb.second), kModelRate, src_rate, src_frames,
-                             stem, fail.message))
-            return fail;
-        if (!write_f32(work / lb.second, stem)) {
-            fail.message = "Could not store the separated stems.";
-            return fail;
-        }
+        report("check", ++step, steps);
     }
+
+    // Two parts: vocals, and the sum of everything else (FR-004).
+    if (job.parts == 2) {
+        std::vector<std::filesystem::path> rest;
+        std::pair<std::string, std::string> vocals;
+        for (auto& lf : files) {
+            if (lf.first == "vocals") vocals = lf;
+            else rest.push_back(work / lf.second);
+        }
+        if (vocals.first.empty() || rest.empty() || !sum_f32_files(rest, work / "accompaniment.f32")) {
+            fail.message = "Could not combine the accompaniment. Check the free disk space.";
+            return fail;
+        }
+        for (auto& p : rest) std::filesystem::remove(p, ec);
+        files = {vocals, {"accompaniment", "accompaniment.f32"}};
+        res.stems->count = 2;
+    }
+
+    // Every part must cover the whole recording with valid audio.
+    for (auto& lf : files) {
+        if (cancelled()) return fail;
+        std::vector<float> peaks;
+        if (!compute_peaks(work / lf.second, rec.frames, kPeakBins, peaks, fail.message)) return fail;
+        out.peaks.push_back(std::move(peaks));
+        report("check", ++step, steps);
+    }
+    out.set = *res.stems;
     return res;
 }
 
-std::vector<StemBuffer> AppController::load_stem_buffers(std::string& err) const {
+// ---- audition ----------------------------------------------------------------
+
+namespace {
+std::vector<StemBuffer> read_stems(const StemResult& r) {
     std::vector<StemBuffer> out;
-    if (!stems_) { err = "No completed stems to audition."; return out; }
-    std::filesystem::path root(paths_.scratch_dir);
-    for (auto& lb : stems_->label_to_file) {
-        auto data = read_f32(root / lb.second);
+    for (auto& lf : r.set.label_to_file) {
         StemBuffer sb;
-        sb.label = lb.first;
-        sb.samples = std::move(data);
+        sb.label = lf.first;
+        sb.samples = read_f32(r.dir / lf.second);
         sb.frames = sb.samples.size() / 2; // stereo interleaved
         out.push_back(std::move(sb));
     }
-    err.clear();
     return out;
+}
+} // namespace
+
+std::vector<StemBuffer> AppController::load_stem_buffers(std::string& err) const {
+    auto r = result();
+    if (!r) { err = "No completed stems to audition."; return {}; }
+    err.clear();
+    return read_stems(*r);
 }
 
 std::optional<std::vector<float>> AppController::original_timeline(std::string& err) const {
-    if (!has_recording()) { err = "No source timeline loaded."; return std::nullopt; }
+    if (!recording_) { err = "No source timeline loaded."; return std::nullopt; }
     err.clear();
-    auto v = imported_.samples;
-    if (imported_.channels == 1) {
-        std::vector<float> s; s.reserve(v.size() * 2);
-        for (float x : v) { s.push_back(x); s.push_back(x); }
-        return s;
-    }
-    return v;
+    return stereo_samples(*recording_);
 }
 
-ExportSettings AppController::export_settings() const {
-    ExportSettings s = settings_;
-    s.source_rate = review_.sample_rate;
-    return s;
+// ---- export ------------------------------------------------------------------
+
+ExportRequest AppController::make_export(OutputKind kind, std::vector<std::string> labels,
+                                         const std::string& destination) const {
+    ExportRequest r;
+    r.kind = kind;
+    r.labels = std::move(labels);
+    r.settings = settings_;
+    r.destination = destination;
+    r.mix = audition_;
+    r.result = result();
+    if (r.result) r.settings.source_rate = r.result->rate;
+    return r;
+}
+
+ExportOutcome AppController::run_export(const ExportRequest& req) const {
+    ExportOutcome out;
+    out.kind = req.kind;
+    out.settings = req.settings;
+    auto fail = [&](std::string why) { out.error = std::move(why); return out; };
+    auto stop = [&] {
+        out.cancelled = cancel_export_.load();
+        if (out.cancelled) out.error = "Export cancelled. Nothing was saved.";
+        return out.cancelled;
+    };
+
+    if (!req.result) return fail("Nothing to export: separate a recording first.");
+    const StemResult& stems = *req.result;
+    if (!req.settings.valid())
+        return fail("These export settings are not supported (FLAC cannot carry 32-bit float).");
+
+    const FrameRate rate = req.settings.resolved_rate();
+    const FrameCount frames = export_length(stems.frames, stems.rate, rate);
+    const std::string base = export_base_name(stems.source_name);
+    const std::string ext = req.settings.format == ExportFormat::flac ? ".flac" : ".wav";
+
+    StagedExport staging;
+    std::string err = open_staging(req.destination, paths_.export_dir, ++staging_seq_, staging);
+    if (!err.empty()) return fail(err);
+
+    std::vector<RawTarget> targets;
+    if (req.kind == OutputKind::raw) {
+        for (auto& lf : stems.set.label_to_file) {
+            if (std::find(req.labels.begin(), req.labels.end(), lf.first) == req.labels.end()) continue;
+            targets.push_back({lf.first, stems.dir / lf.second, staging.dir / (base + "-" + lf.first + ext)});
+        }
+        if (targets.empty()) return fail("Choose at least one stem to export.");
+        for (auto& t : targets) {
+            if (stop()) return out;
+            ExportResult er;
+            if (!write_export_files(req.settings, frames, {t}, staging.dir, er))
+                return fail(er.message.empty() ? "Stem export failed while writing files." : er.message);
+        }
+    } else {
+        MixRenderRequest mr;
+        mr.mix = &req.mix;
+        mr.stems = read_stems(stems);
+        mr.settings = req.settings;
+        mr.source_frames = stems.frames;
+        mr.output = staging.dir / (base + "-mix" + ext);
+        if (stop()) return out;
+        auto rr = render_mix_to_file(mr);
+        if (!rr.ok) return fail(rr.message.empty() ? "Mix render failed." : rr.message);
+        targets.push_back({"mix", {}, mr.output});
+    }
+
+    // Pre-publication verification (FR-012), then one no-replace rename.
+    if (stop()) return out;
+    auto vr = verify_export(targets, rate, frames, 2);
+    if (!vr.ok) return fail(vr.message.empty() ? "Export failed verification." : vr.message);
+    if (stop()) return out;
+    err = publish_unique(staging, req.destination,
+                         base + (req.kind == OutputKind::raw ? "-stems" : "-mix"), out.folder);
+    if (!err.empty()) return fail(err);
+    for (auto& t : targets) out.files.emplace_back(t.label, t.output.filename().string());
+    out.ok = true;
+    return out;
+}
+
+void AppController::start_export(ExportRequest req) {
+    if (exporting()) return;
+    if (export_thread_.joinable()) export_thread_.join();
+    cancel_export_.store(false);
+    exporting_.store(true);
+    export_thread_ = std::thread([this, req = std::move(req)]() mutable {
+        ExportOutcome out;
+        try {
+            out = run_export(req);
+        } catch (const std::exception&) {
+            out.kind = req.kind;
+            out.error = "Export failed: not enough memory or disk space.";
+        }
+        req.result.reset();
+        exporting_.store(false);
+        if (on_exported) on_exported(out);
+    });
+}
+
+std::string AppController::export_now(OutputKind kind, const std::string& destination) {
+    auto r = result();
+    auto out = run_export(make_export(kind, r ? r->labels() : std::vector<std::string>{}, destination));
+    if (out.ok) last_published_ = out.folder;
+    return out.error;
 }
 
 std::string AppController::export_stems(const std::string& destination) {
-    if (!stems_) return "Nothing to export: separate a recording first.";
-    const ExportSettings settings = export_settings();
-    if (!settings.valid())
-        return "These export settings are not supported (FLAC cannot carry 32-bit float).";
-
-    const FrameRate out_rate = settings.resolved_rate();
-    const FrameCount frames = export_length(review_.decoded_frames, settings.source_rate, out_rate);
-
-    StagedExport staging;
-    std::string err = open_staging(destination, paths_.export_dir, ++staging_seq_, staging);
-    if (!err.empty()) return err;
-
-    const std::string base = export_base_name(source_name_);
-    const std::string ext = settings.format == ExportFormat::flac ? "flac" : "wav";
-    std::vector<RawTarget> targets;
-    for (auto& lb : stems_->label_to_file) {
-        RawTarget t;
-        t.label = lb.first;
-        t.input = paths_.scratch_dir / lb.second;
-        t.output = staging.dir / (base + "-" + lb.first + "." + ext);
-        targets.push_back(std::move(t));
-    }
-
-    ExportResult er;
-    if (!write_export_files(settings, frames, targets, staging.dir, er))
-        return er.message.empty() ? "Stem export failed while writing files." : er.message;
-
-    // Pre-publication verification (FR-012): every file present/finite/right
-    // rate/frames/layout before an atomic commit.
-    auto vr = verify_export(targets, out_rate, frames, 2);
-    if (!vr.ok) return vr.message.empty() ? "Export failed verification." : vr.message;
-
-    return publish_unique(staging, destination, base + "-stems", last_published_);
+    return export_now(OutputKind::raw, destination);
 }
 
 std::string AppController::export_mix(const std::string& destination) {
-    if (!stems_) return "Nothing to export: separate a recording first.";
-    const ExportSettings settings = export_settings();
-    if (!settings.valid())
-        return "These export settings are not supported (FLAC cannot carry 32-bit float).";
-    std::string err;
-    auto stem_bufs = load_stem_buffers(err);
-    if (stem_bufs.empty()) return err.empty() ? "No stems available for a mix." : err;
-
-    StagedExport staging;
-    err = open_staging(destination, paths_.export_dir, ++staging_seq_, staging);
-    if (!err.empty()) return err;
-
-    // Render from a snapshot of the current audition state.
-    AuditionMix mix = audition_;
-    const std::string base = export_base_name(source_name_);
-    MixRenderRequest req;
-    req.mix = &mix;
-    req.stems = std::move(stem_bufs);
-    req.settings = settings;
-    req.source_frames = review_.decoded_frames;
-    req.output = staging.dir / (base + "-mix.wav");
-    auto rr = render_mix_to_file(req);
-    if (!rr.ok) return rr.message.empty() ? "Mix render failed." : rr.message;
-
-    auto vr = verify_export({ RawTarget{ "mix", {}, req.output } }, settings.resolved_rate(),
-                            review_.decoded_frames, 2);
-    if (!vr.ok) return vr.message.empty() ? "Export failed verification." : vr.message;
-
-    return publish_unique(staging, destination, base + "-mix", last_published_);
+    return export_now(OutputKind::mix, destination);
 }
 
 } // namespace mm

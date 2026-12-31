@@ -32,6 +32,21 @@ bool write_export_files(const ExportSettings& settings,
                         const std::filesystem::path& staging_dir,
                         ExportResult& result);
 
+// Encode one interleaved stereo buffer on the source timeline as WAV or FLAC at
+// the resolved rate and depth, `frame_count` frames long. Integer depths refuse
+// audio that would clip (desktop.md: no silent clipping). `overflow_db`, when
+// given, receives how far the peak is over full scale, or 0.
+bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
+                      FrameCount frame_count, const std::filesystem::path& out,
+                      std::string& err, float* overflow_db = nullptr);
+
+// Whether this build can encode FLAC and convert sample rates.
+bool flac_export_available();
+bool rate_conversion_available();
+
+// "16-bit", "24-bit" or "32-bit float".
+std::string depth_text(ExportDepth d);
+
 // Write a single raw target file. Exposed for testing.
 bool write_one_wav(const ChannelData& data, FrameRate rate,
                    ExportDepth depth, const std::filesystem::path& out,

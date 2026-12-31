@@ -2,7 +2,9 @@
 // failure, worker crash, cancel, 48 kHz round trip and default-setting exports.
 // With MM_MODEL_ROOT set, also cancels the real engine mid-inference.
 #include "App/app_controller.h"
+#include "Audio/decode.h"
 #include "Audio/resample.h"
+#include "Export/raw_export.h"
 
 #include <chrono>
 #include <cmath>
@@ -139,7 +141,8 @@ int main() {
     use(script(tmp / "crash.sh", "echo '{\"v\":1,\"type\":\"accepted\",\"job\":\"app-1\"}'\nkill -SEGV $$\n"));
     r = separate(c);
     CHECK(!r.ok && r.message.find("stopped unexpectedly") != std::string::npos);
-    CHECK(!fs::exists(p.scratch_dir / "input.f32")); // staged audio is removed
+    CHECK(fs::is_empty(p.scratch_dir)); // staged audio is removed
+    CHECK(c.last_outcome() == JobOutcome::failed && !c.has_stems());
 
     // ---- Cancel reaches a silent worker, and a stuck one is terminated -------
     use(script(tmp / "polite.sh", "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"));
@@ -162,11 +165,11 @@ int main() {
     if (!r.ok) std::fprintf(stderr, "message: %s\n", r.message.c_str());
     CHECK(r.ok);
     {
-        std::ifstream f(p.scratch_dir / "start.json");
+        std::ifstream f(c.result()->dir / "start.json");
         std::string start((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         CHECK(start.find("\"rate\":\"44100\"") != std::string::npos);
         const auto expect = output_length(frames, rate, 44100);
-        CHECK(fs::file_size(p.scratch_dir / "seen.f32") == expect * 8);
+        CHECK(fs::file_size(c.result()->dir / "seen.f32") == expect * 8);
         std::string err;
         auto stems = c.load_stem_buffers(err);
         CHECK(stems.size() == 4);
@@ -183,6 +186,12 @@ int main() {
             e += d * d; n += (*orig)[2 * i] * (*orig)[2 * i];
         }
         CHECK(e / n < 1e-4); // better than 40 dB
+
+        auto res = c.result();
+        CHECK(res->labels() == (std::vector<std::string>{"vocals", "drums", "bass", "other"}));
+        CHECK(res->source_name == "My Song.wav" && res->rate == rate && res->frames == frames);
+        CHECK(res->peaks.size() == 4 && res->peaks[0].front() == 0.0f);
+        CHECK(fs::file_size(res->original) == frames * 8u);
     }
 
     // ---- Exports with untouched settings, into the proposed folder -----------
@@ -196,7 +205,10 @@ int main() {
         auto w = read_wav(fs::path(c.last_published()) / ("My-Song-" + std::string(s) + ".wav"));
         CHECK(w.rate == rate && w.bits == 24 && w.frames == frames);
     }
+    // The scripted stems are four copies of the source: bring the sum to unity.
+    for (auto& l : c.result()->labels()) c.audition().set_gain(l, 0.25f);
     CHECK(c.export_mix(dest).empty());
+    c.audition() = AuditionMix(c.result()->labels());
     {
         auto w = read_wav(fs::path(c.last_published()) / "My-Song-mix.wav");
         CHECK(w.rate == rate && w.bits == 24 && w.frames == frames);
@@ -206,12 +218,84 @@ int main() {
     CHECK(fs::path(c.last_published()).filename() == "My-Song-stems 2");
     CHECK(!c.export_stems((tmp / "missing").string()).empty());
     // A failed export leaves nothing behind.
-    ExportSettings flac; flac.format = ExportFormat::flac;
-    c.set_settings(flac);
+    c.set_settings([] { ExportSettings x; x.format = ExportFormat::flac; x.depth = ExportDepth::bit32_float; return x; }());
     CHECK(!c.export_stems(dest).empty());
+    c.set_settings({});
     int entries = 0;
     for (auto& e : fs::directory_iterator(dest)) { (void)e; ++entries; }
     CHECK(entries == 3);
+
+    // ---- Selected stems, FLAC, another rate; the mixer never touches them ----
+    {
+        ExportSettings x; x.target_rate = 96000;
+        if (flac_export_available()) x.format = ExportFormat::flac;
+        c.set_settings(x);
+        c.audition().set_mute("vocals", true);
+        c.audition().set_gain("drums", 0.25f);
+        auto req = c.make_export(OutputKind::raw, {"vocals", "bass"}, dest);
+        auto out = c.run_export(req);
+        if (!out.ok) std::fprintf(stderr, "export: %s\n", out.error.c_str());
+        CHECK(out.ok && out.files.size() == 2 && out.files[0].first == "vocals");
+        auto a = decode_media(fs::path(out.folder) / out.files[0].second);
+        auto b = decode_media(fs::path(out.folder) / out.files[1].second);
+        CHECK(a.ok && a.rate == 96000 && a.frames == output_length(frames, rate, 96000));
+        CHECK(a.samples == b.samples); // vocals is muted in the mixer only
+        CHECK(!c.run_export(c.make_export(OutputKind::raw, {}, dest)).ok);
+
+        // The mix does follow the mixer: 0.25 + 0.5 of the same signal.
+        c.set_settings({});
+        c.audition().set_gain("bass", 0.5f);
+        c.audition().set_mute("other", true);
+        out = c.run_export(c.make_export(OutputKind::mix, {}, dest));
+        CHECK(out.ok);
+        auto m = decode_media(fs::path(out.folder) / out.files[0].second);
+        std::string e2;
+        auto stems = c.load_stem_buffers(e2);
+        CHECK(m.ok && std::fabs(m.samples[2 * 80001] - 0.75f * stems[0].samples[2 * 80001]) < 1e-5);
+
+        // Without mutes the click sums to 3.6: refused, not clipped.
+        c.audition() = AuditionMix(c.result()->labels());
+        out = c.run_export(c.make_export(OutputKind::mix, {}, dest));
+        CHECK(!out.ok && out.error.find("would clip") != std::string::npos);
+    }
+
+    // ---- A failed or cancelled job keeps the previous result (FR-008) --------
+    {
+        auto before = c.result();
+        const std::string copy = p.worker_path;
+        write_wav(tmp / "Second.wav", 44100, 50000, 30000);
+        CHECK(c.import_local((tmp / "Second.wav").string(), false).empty());
+        use((tmp / "crash.sh").string());
+        r = separate(c);
+        CHECK(!r.ok && c.result() == before && c.last_outcome() == JobOutcome::failed);
+        use((tmp / "polite.sh").string());
+        r = separate(c, 0.3);
+        CHECK(!r.ok && c.result() == before && c.last_outcome() == JobOutcome::cancelled);
+        auto out = c.run_export(c.make_export(OutputKind::raw, {"drums"}, dest));
+        CHECK(out.ok && out.files[0].second == "My-Song-drums.wav");
+
+        // ---- Two parts: vocals and the sum of the rest -----------------------
+        c.set_mode(2);
+        CHECK(c.review().expected_parts.size() == 2);
+        use(copy);
+        r = separate(c);
+        CHECK(r.ok);
+        CHECK(c.result()->labels() == (std::vector<std::string>{"vocals", "accompaniment"}));
+        std::string e2;
+        auto stems = c.load_stem_buffers(e2);
+        CHECK(stems.size() == 2 && stems[1].frames == 50000);
+        CHECK(std::fabs(stems[1].samples[2 * 40000] - 3 * stems[0].samples[2 * 40000]) < 1e-5);
+        CHECK(fs::exists(before->dir)); // still held here
+        const fs::path old = before->dir;
+        before.reset();
+        CHECK(!fs::exists(old));        // replaced results are cleaned up
+        c.set_mode(4);
+    }
+
+    // ---- Folders of dead processes are removed, live ones stay ---------------
+    fs::create_directories(p.scratch_dir / "job-99999999-1");
+    remove_stale_jobs(p.scratch_dir);
+    CHECK(!fs::exists(p.scratch_dir / "job-99999999-1") && fs::exists(c.result()->dir));
 
     // ---- The real engine stops mid-window when cancelled ---------------------
     if (!real_model.empty()) {

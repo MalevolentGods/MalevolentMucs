@@ -86,13 +86,34 @@ int main() {
     CHECK(!pub2.ok);
     CHECK(fs::is_regular_file(dest_parent / "Take" / "vocals.wav"));
 
-    // ---- FLAC returns honest error (FFmpeg not linked) ---------------------
+    // ---- FLAC: written and verified, or an honest error without an encoder --
     ExportSettings st2 = st; st2.format = ExportFormat::flac;
     fs::path staging2 = wd / "staging2";
     std::vector<RawTarget> t2{{"vocals", src, staging2 / "vocals.flac"}};
     ExportResult er2;
-    CHECK(!write_export_files(st2, 5000, t2, staging2, er2));
-    CHECK(!er2.message.empty());
+    CHECK(write_export_files(st2, 5000, t2, staging2, er2) == flac_export_available());
+    if (flac_export_available()) {
+        CHECK(verify_export(t2, 44100, 5000, 2).ok);
+        CHECK(!verify_export(t2, 48000, 5000, 2).ok);
+        CHECK(!verify_export(t2, 44100, 5001, 2).ok);
+    } else {
+        CHECK(!er2.message.empty());
+    }
+
+    // ---- Audio over full scale is refused for integers, kept by float ------
+    {
+        ChannelData hot; hot.samples = {0.0f, 0.5f, 1.5f, -1.2f};
+        ExportSettings h; h.source_rate = 44100;
+        std::string e; float over = 0;
+        CHECK(!write_audio_file(hot, h, 2, wd / "hot.wav", e, &over));
+        CHECK(over > 3.5f && over < 3.7f && e.find("would clip") != std::string::npos);
+        h.depth = ExportDepth::bit32_float;
+        CHECK(write_audio_file(hot, h, 2, wd / "hot.wav", e, &over));
+        std::ifstream in(wd / "hot.wav", std::ios::binary);
+        in.seekg(44 + 8);
+        float v = 0; in.read(reinterpret_cast<char*>(&v), 4);
+        CHECK(v == 1.5f);
+    }
 
     fs::remove_all(wd, ec);
     std::puts("export_test: OK");

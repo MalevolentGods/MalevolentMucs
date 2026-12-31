@@ -84,7 +84,7 @@ int main() {
     while (c.separating() && guard++ < 2000) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     CHECK(!c.separating());
     CHECK(c.has_stems());
-    CHECK(c.stems().count == 4);
+    CHECK(c.result()->set.count == 4);
 
     // Export stems to tmp/exports
     fs::path dest = tmp / "exports";

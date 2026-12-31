@@ -66,6 +66,7 @@ set(MM_CORE_SOURCES
   Source/Audio/ab_comparison.cpp
   Source/Audio/mix_table.cpp
   Source/Audio/waveforms.cpp
+  Source/Audio/peaks.cpp
   Source/Audio/playback.cpp
   Source/Audio/decode.cpp
   Source/Audio/resample.cpp
@@ -93,6 +94,17 @@ add_library(mm_core STATIC ${MM_CORE_SOURCES})
 
 target_include_directories(mm_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 target_link_libraries(mm_core PUBLIC mm_protocol)
+
+# Desktop workflow without any UI, shared by the app and its tests. Development
+# builds fall back to the model folder in this source tree; the weights are not
+# copied into the bundle (Packaging/NOTICES.md).
+add_library(mm_app_core STATIC
+  Source/App/app_controller.cpp
+  Source/App/app_paths.cpp
+  Source/App/models.cpp)
+target_compile_definitions(mm_app_core PRIVATE
+  MM_SOURCE_MODEL_ROOT="${PROJECT_SOURCE_DIR}/models/balanced")
+target_link_libraries(mm_app_core PUBLIC mm_core)
 
 # ---------------------------------------------------------------------------
 # Headless worker daemon. The engine adapters (demucs / Stem Fission) are only
@@ -200,9 +212,10 @@ endif()
 if(MM_ENABLE_GUI)
   # Vendored JUCE (AGPLv3). add_subdirectory provides juce_add_gui_app, etc.
   add_subdirectory(${MM_DEPENDS_DIR}/juce "${CMAKE_CURRENT_BINARY_DIR}/juce")
-  # playback.cpp (in mm_core) uses the JUCE device API when GUI is enabled.
-  target_compile_definitions(mm_core PUBLIC MM_HAVE_JUCE_DEVICE=1)
-  target_link_libraries(mm_core PUBLIC juce::juce_audio_devices juce::juce_core)
+  # Exports use JUCE's FLAC encoder when GUI is enabled (our FFmpeg build has no
+  # encoders). PRIVATE, so users of mm_core do not compile JUCE again.
+  target_compile_definitions(mm_core PRIVATE MM_HAVE_JUCE_FLAC=1 JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
+  target_link_libraries(mm_core PRIVATE juce::juce_audio_formats)
   add_subdirectory(Source/App)
 endif()
 

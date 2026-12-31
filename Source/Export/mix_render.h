@@ -27,10 +27,11 @@ struct MixRenderResult {
     bool would_clip = false;            // detected potential overflow (FR-011)
 };
 
-// Renders the CURRENT mixer state to a single WAV file covering the FULL
+// Renders the CURRENT mixer state to a single WAV or FLAC file covering the FULL
 // recording (transport position/loop ignored per FR-011). Only the mix render
 // applies gain/mute/solo; raw exports never do. Writes a staged file; caller
-// publishes it via publish.cpp. Detects overflow and reports would_clip.
+// publishes it via publish.cpp. Integer depths fail with would_clip set when the
+// mix peaks over full scale.
 MixRenderResult render_mix_to_file(const MixRenderRequest& req);
 
 } // namespace mm

@@ -11,6 +11,10 @@
 #include <fstream>
 #include <set>
 
+#if defined(MM_HAVE_JUCE_FLAC)
+#include <juce_audio_formats/juce_audio_formats.h>
+#endif
+
 namespace mm {
 namespace {
 
@@ -42,17 +46,49 @@ bool tag_at(const std::vector<std::uint8_t>& b, std::size_t o, const char t[4]) 
     return true;
 }
 
+// Decodes a whole FLAC file; returns "" or the reason it is not acceptable.
+std::string check_flac(const std::filesystem::path& p, FrameRate rate,
+                       std::uint64_t frames, int channels) {
+#if !defined(MM_HAVE_JUCE_FLAC)
+    (void)rate; (void)frames; (void)channels;
+    return "cannot verify FLAC in this build: " + p.string();
+#else
+    juce::FlacAudioFormat format;
+    auto in = std::make_unique<juce::FileInputStream>(juce::File(juce::String::fromUTF8(p.string().c_str())));
+    if (in->failedToOpen()) return "missing staged file: " + p.string();
+    std::unique_ptr<juce::AudioFormatReader> reader(format.createReaderFor(in.release(), true));
+    if (!reader) return "not a FLAC file: " + p.string();
+    if (static_cast<FrameRate>(reader->sampleRate + 0.5) != rate) return "wrong rate in " + p.string();
+    if (static_cast<int>(reader->numChannels) != channels) return "wrong channels";
+    if (static_cast<std::uint64_t>(reader->lengthInSamples) != frames)
+        return "frame count " + std::to_string(reader->lengthInSamples) + " != expected " + std::to_string(frames);
+    juce::AudioBuffer<float> buf(channels, 65536);
+    for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += buf.getNumSamples()) {
+        const int n = static_cast<int>(std::min<juce::int64>(buf.getNumSamples(), reader->lengthInSamples - pos));
+        if (!reader->read(&buf, 0, n, pos, true, true)) return "unreadable FLAC data in " + p.string();
+    }
+    return "";
+#endif
+}
+
 } // namespace
 
-VerifyResult verify_export(const std::vector<RawTarget>& targets,
+ExportVerifyResult verify_export(const std::vector<RawTarget>& targets,
                            FrameRate expected_rate,
                            std::uint64_t expected_frames,
                            int expected_channels) {
-    VerifyResult r;
+    ExportVerifyResult r;
     std::set<std::string> seen;
     for (const auto& t : targets) {
         if (seen.count(t.label)) { r.message = "duplicate label: " + t.label; return r; }
         seen.insert(t.label);
+
+        if (t.output.extension() == ".flac") {
+            r.message = check_flac(t.output, expected_rate, expected_frames, expected_channels);
+            if (!r.message.empty()) return r;
+            r.frames = expected_frames;
+            continue;
+        }
 
         std::ifstream in(t.output, std::ios::binary);
         if (!in) { r.message = "missing staged file: " + t.output.string(); return r; }
