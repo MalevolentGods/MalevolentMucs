@@ -1,0 +1,380 @@
+// ui_screens_test.mm - drives the real app window through every screen.
+//
+// Uses AppController with scripted workers, presses the real buttons, checks
+// that nothing is clipped or overlaps at the default and the smallest window
+// size, and saves a PNG of the whole window for each screen.
+//
+// Usage: mm_ui_screens OUTPUT_DIR
+#import <AppKit/AppKit.h>
+
+#include "App/main_window.h"
+#include "Export/raw_export.h"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+
+namespace fs = std::filesystem;
+using namespace mm;
+
+namespace {
+
+int failures = 0;
+#define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #c); ++failures; } } while (0)
+
+NSWindow* native(juce::Component& c) { return [(__bridge NSView*) c.getPeer()->getNativeHandle() window]; }
+
+void save_window(juce::Component& window, const fs::path& file) {
+    NSView* frame = native(window).contentView.superview;
+    const auto size = frame.bounds.size;
+    NSBitmapImageRep* rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:nullptr pixelsWide:(NSInteger) size.width pixelsHigh:(NSInteger) size.height
+        bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    rep.size = size;
+    [frame cacheDisplayInRect:frame.bounds toBitmapImageRep:rep];
+    [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[NSString stringWithUTF8String:file.c_str()] atomically:YES];
+}
+
+template <typename T> T* find(juce::Component& root, const std::function<bool(T&)>& match) {
+    for (auto* c : root.getChildren()) {
+        if (!c->isVisible()) continue;
+        if (auto* t = dynamic_cast<T*>(c); t && match(*t)) return t;
+        if (auto* t = find<T>(*c, match)) return t;
+    }
+    return nullptr;
+}
+
+juce::String name_of(juce::Component& c) {
+    if (auto* b = dynamic_cast<juce::Button*>(&c)) return "button '" + b->getButtonText() + "'";
+    return "'" + c.getTitle() + "'";
+}
+
+void check_layout(juce::Component& root, const juce::String& where) {
+    const auto fail = [&](const juce::String& what) {
+        std::fprintf(stderr, "LAYOUT %s: %s\n", where.toRawUTF8(), what.toRawUTF8());
+        ++failures;
+    };
+    auto shown = [](juce::Component* c) {
+        auto* t = dynamic_cast<ui::TextBlock*>(c);
+        return c->isVisible() && !(t && t->text().isEmpty()) && !dynamic_cast<ui::Monster*>(c);
+    };
+    for (int i = 0; i < root.getNumChildComponents(); ++i) {
+        auto* a = root.getChildComponent(i);
+        if (!shown(a)) continue;
+        if (a->getWidth() <= 0 || a->getHeight() <= 0) fail(name_of(*a) + " has no size");
+        if (!root.getLocalBounds().contains(a->getBounds())) fail(name_of(*a) + " leaves its parent");
+        if (auto* t = dynamic_cast<ui::TextBlock*>(a))
+            if (t->height_for(t->getWidth()) > t->getHeight() + 2) fail(name_of(*a) + " is cut off");
+        if (auto* p = dynamic_cast<ui::PillButton*>(a); p && p->getWidth() != p->getHeight() && p->ideal_width(4) > p->getWidth())
+            fail(name_of(*a) + " is too narrow");
+        for (int j = i + 1; j < root.getNumChildComponents(); ++j) {
+            auto* b = root.getChildComponent(j);
+            if (shown(b) && a->getBounds().intersects(b->getBounds()))
+                fail(name_of(*a) + " overlaps " + name_of(*b));
+        }
+        if (!dynamic_cast<juce::ComboBox*>(a) && !dynamic_cast<juce::TextEditor*>(a)) check_layout(*a, where);
+    }
+}
+
+std::string script(const fs::path& p, const std::string& body) {
+    { std::ofstream f(p); f << "#!/bin/sh\nwork=\"$4\"\nread start\n" << body; }
+    fs::permissions(p, fs::perms::owner_all);
+    return p.string();
+}
+
+std::string progress(int percent) {
+    return "echo '{\"v\":1,\"type\":\"progress\",\"job\":\"app-1\",\"stage\":\"separate\",\"done\":" + std::to_string(percent)
+         + ",\"total\":100}'\n";
+}
+
+} // namespace
+
+class ScreensApp final : public juce::JUCEApplication, private juce::Timer {
+public:
+    const juce::String getApplicationName() override { return "mm_ui_screens"; }
+    const juce::String getApplicationVersion() override { return "1"; }
+    bool moreThanOneInstanceAllowed() override { return true; }
+
+    void initialise(const juce::String&) override {
+        out_ = getCommandLineParameterArray()[0].toStdString();
+        fs::create_directories(out_);
+        tmp_ = fs::temp_directory_path() / ("mm_ui_" + std::to_string(::getpid()));
+        fs::create_directories(tmp_ / "scratch");
+        make_audio();
+
+        ctrl_ = std::make_unique<AppController>();
+        paths_.scratch_dir = tmp_ / "scratch";
+        paths_.export_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString() + "/Music/Malevolent Mucs";
+        paths_.user_model_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
+                              + "/Library/Application Support/Malevolent Mucs/models/balanced";
+        paths_.model_root = (tmp_ / "none").string();
+        ctrl_->set_paths(paths_);
+        ctrl_->setup_catalog();
+        window_ = std::make_unique<MainWindow>(*ctrl_);
+        content().on_quit = [this] { quit_asked_ = true; };
+        [native(*window_) setAlphaValue:0.0]; // do not disturb the desktop
+        window_->setVisible(true);
+        default_size_ = {content().getWidth(), content().getHeight()};
+        EXPECT(window_->getPeer()->getFrameSize().getTop() + content().getHeight() == 800 && content().getWidth() == 1280);
+        plan();
+        startTimer(30);
+    }
+    void shutdown() override {
+        window_.reset();
+        ctrl_.reset();
+        std::error_code ec;
+        fs::remove_all(tmp_, ec);
+    }
+
+private:
+    MainContent& content() { return window_->content(); }
+
+    // ---- script --------------------------------------------------------------
+    void step(std::function<void()> f) { steps_.push_back(std::move(f)); }
+    void wait(const char* what, std::function<bool()> f) {
+        steps_.push_back([this, what, f] {
+            if (f()) return;
+            if (++waited_ > 1000) { std::fprintf(stderr, "FAIL timeout: %s\n", what); ++failures; finish(); return; }
+            again_ = true;
+        });
+    }
+    void wait_screen(AppScreen s, const char* what) { wait(what, [this, s] { return content().screen() == s; }); }
+    void click(const char* text) {
+        step([this, text] {
+            auto* b = find<juce::Button>(content(), [&](juce::Button& x) { return x.getButtonText() == ui::u8(text) || x.getTitle() == ui::u8(text); });
+            if (!b || !b->isEnabled()) { std::fprintf(stderr, "FAIL no enabled button '%s'\n", text); ++failures; return; }
+            b->triggerClick();
+        });
+        pause(3);
+    }
+    void pause(int ticks) { for (int i = 0; i < ticks; ++i) step([] {}); }
+    // Default size, smallest size and a large size; screenshots of the first two.
+    void shoot(const char* name) {
+        const auto size = [this](int w, int h) { return [this, w, h] { window_->setSize(w, h); }; };
+        step([this] { window_->setSize(default_size_.x, default_size_.y); });
+        pause(3);
+        step([this, name] { check(name, "", ""); });
+        step(size(MainContent::kMinWidth, MainContent::kMinHeight));
+        pause(3);
+        step([this, name] { check(name, "-min", " (smallest)"); });
+        step(size(1900, 1100));
+        step([this, name] { check_layout(content(), juce::String(name) + " (large)"); });
+        step([this] { window_->setSize(default_size_.x, default_size_.y); });
+        pause(2);
+    }
+    void check(const char* name, const char* suffix, const char* note) {
+        check_layout(content(), juce::String(name) + note);
+        save_window(*window_, out_ / (std::string(name) + suffix + ".png"));
+    }
+    void worker(const std::string& name, const std::string& body) {
+        paths_.worker_path = script(tmp_ / name, body);
+        ctrl_->set_paths(paths_);
+    }
+    bool has_text(const char* part) {
+        return find<ui::TextBlock>(content(), [&](ui::TextBlock& t) { return t.text().contains(ui::u8(part)); }) != nullptr;
+    }
+
+    void plan() {
+        // ---- no model
+        wait_screen(AppScreen::first_run, "first run");
+        shoot("FirstRun");
+        click("Check again");
+        step([this] { EXPECT(content().screen() == AppScreen::first_run && has_text("was not found")); });
+        shoot("FirstRun-still-missing");
+        click("Later");
+        shoot("Setup-no-model");
+        step([this] {
+            fs::create_directories(tmp_ / "none");
+            std::ofstream(tmp_ / "none" / "demucs.ggml") << "x";
+        });
+        click("Balanced. Demucs. 2 or 4 parts. Not installed.");
+        click("Check again");
+        wait_screen(AppScreen::setup, "setup after the model was added");
+        shoot("Setup-empty");
+
+        // ---- import: an unusable file, then a good one
+        step([this] { std::ofstream(tmp_ / "notes.wav") << "this is not audio"; content().import_file((tmp_ / "notes.wav").string()); });
+        wait("import error", [this] { return has_text("notes.wav: "); });
+        shoot("Setup-bad-file");
+        step([this] { content().import_file((tmp_ / "rehearsal-take-3.wav").string()); });
+        wait("import", [this] { return has_text("3:42, stereo, 48 kHz"); });
+        shoot("Setup");
+        click("Split into: 2 parts");
+        step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
+        click("Split into: 4 parts");
+
+        // ---- a job that crashes at 46%
+        step([this] { worker("crash.sh", progress(46) + "sleep 1\nkill -SEGV $$\n"); });
+        click("Separate into 4 parts");
+        wait_screen(AppScreen::failed, "failed");
+        step([this] { EXPECT(has_text("at 46%") && !has_text("last result")); });
+        click("Show details");
+        shoot("Failed-details");
+
+        // ---- retry succeeds
+        step([this] {
+            worker("good.sh", progress(46) + "sleep 1\nfor s in vocals drums bass other; do cp '" + tmp_.string() + "/'$s.f32 \"$work/\"; done\n"
+                "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
+                "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
+                "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"}}'\n");
+        });
+        click("Try again");
+        wait_screen(AppScreen::stems, "stems");
+        shoot("Stems-initial");
+        click("Mute Vocals");
+        step([this] {
+            set_fader("Drums level", -4.5);
+            set_fader("Other level", -2.0);
+        });
+        // Drag from 1:21 to 2:12, then click at 1:41, with mouse events.
+        step([this] { wave_view()->mouseDown(mouse_at(81.3, 81.3)); });
+        for (double t : {90.0, 110.0, 132.3}) step([this, t] { wave_view()->mouseDrag(mouse_at(t, 81.3)); });
+        pause(3); // the 30 Hz refresh must leave a drag alone
+        step([this] { wave_view()->mouseUp(mouse_at(132.3, 81.3)); });
+        pause(4);
+        step([this] { EXPECT(find<juce::Button>(content(), [](juce::Button& b) { return b.getButtonText() == "Loop 1:21 to 2:12"; })); });
+        step([this] {
+            wave_view()->mouseDown(mouse_at(101.3, 101.3));
+            wave_view()->mouseUp(mouse_at(101.3, 101.3));
+        });
+        pause(4);
+        step([this] {
+            EXPECT(has_text("As heard, no vocals") && has_text("1:41"));
+            EXPECT(ctrl_->audition().channels().at("vocals").mute && !ctrl_->audition().audible("vocals"));
+        });
+        shoot("Stems");
+        click("Listen to: Original");
+        step([this] { EXPECT(has_text("1:41") && ctrl_->audition().comparing_original() && ctrl_->audition().channels().at("vocals").mute); });
+        click("Listen to: Mix");
+
+        // ---- export problem shown in the panel, then both exports
+        step([this] { ctrl_->set_destination((tmp_ / "missing").string()); });
+        click("Export 4 stems");
+        wait("export error", [this] { return has_text("does not exist"); });
+        shoot("Stems-export-error");
+        step([this] {
+            fs::create_directories(tmp_ / "Stems");
+            ctrl_->set_destination((tmp_ / "Stems").string());
+        });
+        click("Export 4 stems");
+        wait_screen(AppScreen::exported, "exported");
+        step([this] { EXPECT(has_text("4 stems saved") && fs::exists(tmp_ / "Stems/rehearsal-take-3-stems/rehearsal-take-3-vocals.wav")); });
+        shoot("Exported");
+        click("Back to stems");
+        click("Export Bass");
+        click("Export 3 stems");
+        wait_screen(AppScreen::exported, "exported three");
+        step([this] { EXPECT(has_text("3 stems saved")); });
+        click("Back to stems");
+        click("Export this mix");
+        wait_screen(AppScreen::exported, "exported mix");
+        step([this] { EXPECT(has_text("Mix saved")); });
+        shoot("Exported-mix");
+        click("Back to stems");
+
+        // ---- another job keeps the result: cancel, crash, close prompt
+        click("Change model or parts");
+        step([this] { worker("slow.sh", progress(46) + "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"); });
+        click("Separate into 4 parts");
+        wait("46%", [this] { return ctrl_->last_progress().percent() == 46; });
+        pause(4);
+        shoot("Separating");
+        click("Cancel");
+        wait_screen(AppScreen::setup, "setup after cancel");
+        step([this] { EXPECT(has_text("Cancelled. Nothing was saved") && ctrl_->has_stems()); });
+        shoot("Setup-cancelled");
+        click("Back to stems");
+        step([this] { EXPECT(content().screen() == AppScreen::stems && ctrl_->audition().channels().at("vocals").mute); });
+        click("Change model or parts");
+        step([this] { worker("crash.sh", progress(46) + "kill -SEGV $$\n"); });
+        click("Separate into 4 parts");
+        wait_screen(AppScreen::failed, "failed again");
+        step([this] { EXPECT(has_text("your last result are safe")); });
+        shoot("Failed");
+        step([this] { EXPECT(content().request_close()); }); // nothing is running
+        step([this] { paths_.worker_path = (tmp_ / "slow.sh").string(); ctrl_->set_paths(paths_); });
+        click("Try again");
+        wait("46% again", [this] { return ctrl_->last_progress().percent() == 46 && ctrl_->separating(); });
+        step([this] { EXPECT(!content().request_close() && content().screen() == AppScreen::closing); });
+        pause(4);
+        shoot("Close");
+        click("Keep working");
+        step([this] { EXPECT(content().screen() == AppScreen::separating && ctrl_->separating()); });
+        step([this] { content().request_close(); });
+        click("Stop and close");
+        wait("quit", [this] { return quit_asked_; });
+        step([this] { EXPECT(!ctrl_->separating() && ctrl_->has_stems()); });
+    }
+
+    ui::WaveView* wave_view() { return find<ui::WaveView>(content(), [](ui::WaveView&) { return true; }); }
+    // Straight to the component: window events depend on what covers this window.
+    juce::MouseEvent mouse_at(double seconds, double down_seconds) {
+        auto* w = wave_view();
+        const auto at = [w](double t) { return juce::Point<float>(static_cast<float>(w->getWidth() * t / 222.0), 60.0f); };
+        const auto now = juce::Time::getCurrentTime();
+        return {juce::Desktop::getInstance().getMainMouseSource(), at(seconds), juce::ModifierKeys::leftButtonModifier,
+                1.0f, 0.0f, 0.0f, 0.0f, 0.0f, w, w, now, at(down_seconds), now, 1, seconds != down_seconds};
+    }
+    void set_fader(const char* title, double db) {
+        auto* f = find<juce::Slider>(content(), [&](juce::Slider& s) { return s.getTitle() == title; });
+        EXPECT(f != nullptr);
+        if (f) f->setValue(db, juce::sendNotificationSync);
+    }
+
+    void timerCallback() override {
+        if (next_ >= steps_.size()) { finish(); return; }
+        again_ = false;
+        steps_[next_]();
+        if (!again_) { ++next_; waited_ = 0; }
+    }
+    void finish() {
+        stopTimer();
+        std::printf("ui_screens_test: %s\n", failures ? "FAILED" : "OK");
+        setApplicationReturnValue(failures ? 1 : 0);
+        quit();
+    }
+
+    // ---- sample audio: a 3:42 recording and four different stems ---------------
+    void make_audio() {
+        const auto shape = [](int part, double t) {
+            const double fade = std::min(1.0, (222.0 - t) / 12.0);
+            switch (part) {
+                case 0: return t < 17 ? 0.0 : 0.34 * std::pow(std::max(0.0, std::sin(t * 0.21)), 0.5) * fade;
+                case 1: return t < 10 ? 0.0 : (0.10 + 0.09 * std::exp(-std::fmod(t, 9.0) * 0.4)) * fade;
+                case 2: return t < 17 ? 0.0 : (0.17 + 0.05 * std::sin(t * 0.4)) * fade;
+                default: return (0.14 + 0.05 * std::sin(t * 0.03)) * fade;
+            }
+        };
+        const double hz[4] = {330, 190, 80, 510};
+        const int rate = 44100, n = 222 * rate;
+        for (int p = 0; p < 4; ++p) {
+            std::vector<float> s(static_cast<std::size_t>(n) * 2);
+            for (int i = 0; i < n; ++i) {
+                const double t = static_cast<double>(i) / rate;
+                s[2 * static_cast<std::size_t>(i)] = s[2 * static_cast<std::size_t>(i) + 1] = static_cast<float>(shape(p, t) * std::sin(6.2831853 * hz[p] * t));
+            }
+            std::ofstream(tmp_ / (std::string(std::array{"vocals", "drums", "bass", "other"}[static_cast<std::size_t>(p)]) + ".f32"), std::ios::binary)
+                .write(reinterpret_cast<const char*>(s.data()), static_cast<std::streamsize>(s.size() * sizeof(float)));
+        }
+        ChannelData in;
+        in.samples.assign(static_cast<std::size_t>(222 * 48000) * 2, 0.01f);
+        std::string err;
+        EXPECT(write_one_wav(in, 48000, ExportDepth::bit16, tmp_ / "rehearsal-take-3.wav", err));
+    }
+
+    fs::path out_, tmp_;
+    AppPaths paths_;
+    std::unique_ptr<AppController> ctrl_;
+    std::unique_ptr<MainWindow> window_;
+    juce::Point<int> default_size_;
+    std::vector<std::function<void()>> steps_;
+    std::size_t next_ = 0;
+    int waited_ = 0;
+    bool again_ = false, quit_asked_ = false;
+};
+
+START_JUCE_APPLICATION(ScreensApp)

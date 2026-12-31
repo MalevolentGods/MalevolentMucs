@@ -123,6 +123,19 @@ if(MM_FFMPEG_ENABLED)
   add_dependencies(mm_e2e_workflow mm-worker)
 endif()
 
+# --- UI: drives the real window through every screen, checks the layout at the
+# default and the smallest size, and saves screenshots (macOS). Needs a login
+# session, so it has its own label.
+if(MM_ENABLE_GUI AND APPLE AND MM_FFMPEG_ENABLED)
+  juce_add_gui_app(mm_ui_screens PRODUCT_NAME "mm_ui_screens" BUNDLE_ID "org.malevolentmucs.uitest"
+    PLIST_TO_MERGE "<plist><dict><key>LSUIElement</key><true/></dict></plist>")
+  target_sources(mm_ui_screens PRIVATE UI/ui_screens_test.mm ${MM_APP_UI_SOURCES})
+  target_compile_definitions(mm_ui_screens PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_link_libraries(mm_ui_screens PRIVATE ${MM_APP_UI_LIBS})
+  add_test(NAME mm_ui_screens COMMAND mm_ui_screens "${CMAKE_CURRENT_BINARY_DIR}/ui_screens")
+  set_tests_properties(mm_ui_screens PROPERTIES LABELS "gui" TIMEOUT 120)
+endif()
+
 # --- Integration: host separation orchestration (T029) ---------------------
 # Spawns the real mm-worker. The worker binary must be built; the test reads
 # MM_MODEL_ROOT env to switch between why-engine (complete) and safe-fail.

@@ -106,8 +106,9 @@ document records the implemented structure as of this build.
 - `Source/Jobs/duration_policy.cpp` — 120-minute default cap (`N > 7200R`, equality
   accepted, never truncates) per spec FR-002 / data-model Import.
 - `Source/Export/raw_export.cpp` — dependency-free WAV writer incl. RF64 for >4 GiB;
-  raw stems never normalized individually. FLAC export returns an honest
-  "requires FFmpeg" error until the FFmpeg media path (research.md §4) is linked.
+  raw stems never normalized individually. FLAC (16 and 24-bit) goes through JUCE
+  and is available in GUI builds; rate conversion goes through libswresample.
+  Integer depths refuse audio over full scale instead of clipping it.
 - `Source/Export/verify_export.cpp` — reopens/decodes every staged file, checking
   rate/frame-count/channel layout/finiteness/label coverage before publish (FR-012).
 - `Source/Export/length.cpp` — output length from the decoded timeline
@@ -125,13 +126,14 @@ document records the implemented structure as of this build.
 - `Source/Audio/ab_comparison.h` — A/B switching preserves position/loop/mixer.
 - `Source/Audio/waveforms.h` — single-playhead transport: seek generation
   invalidation, half-open loop wrap; JUCE rendering is GUI-gated.
-- `Source/Audio/playback.h/.cpp` (T017) — synchronized playback engine: a
-  single-producer/single-consumer ring of preallocated blocks filled by a
-  read-ahead thread, consumed by a real-time JUCE `AudioIODeviceCallback`
-  (JUC 8 `audioDeviceIOCallbackWithContext`) with no locks/alloc/I-O/inference.
-  Seeks bump a generation number to discard stale read-ahead. `Tests/Unit/
-  playback_ring_test.cpp` covers ring capacity/order without a device; the JUCE
-  callback compiles under `MM_HAVE_JUCE_DEVICE` (GUI build).
+- `Source/Audio/playback.h/.cpp` (T017) — `StemPlayer`: one read-ahead thread reads
+  all stems plus the original in step into a preallocated single-producer/
+  single-consumer ring; `render()` mixes them with no locks/alloc/I-O. Seeks and
+  loops bump a generation number that discards stale read-ahead. Device-free, tested
+  by `Tests/Unit/playback_test.cpp`.
+- `Source/App/audio_output.h/.cpp` — the JUCE device callback around `render()`. The
+  device keeps its own rate; the callback converts.
+- `Source/Audio/peaks.h/.cpp` — waveform peaks from the stem files.
 - `Source/Export/mix_render.cpp` — full-recording mix render to a staged WAV
   with overflow (would_clip) detection (FR-011). Acceptance tests: T047
   `Tests/Integration/us3_mix_test.cpp` (raw exports unchanged by mixer edits;
@@ -219,11 +221,18 @@ document records the implemented structure as of this build.
   `MM_ENABLE_GUI` now defaults **ON**; `add_subdirectory(juce)` provides
   `juce_add_gui_app`. Top-level `project()` gained `C`/`ASM` languages (required
   by JUCE's nested project()).
-- **`Source/App/CMakeLists.txt` + `main.cpp`**: JUCE desktop app (`Malevolent Mucs.app`)
-  linking `mm_core`; the content window hosts a **review view (T028)** and a
-  **first-run setup view (T056)**. Model selection/data come from `Source/Models`;
-  playback/A-B renderers plug into `Source/Audio`. GUI unit tests live under the
-  `gui` CTest label.
+- **`mm_app_core`** (`app_controller`, `models`, `app_paths`): the workflow without any
+  UI, usable and tested in builds without JUCE. Its callbacks arrive on worker
+  threads; the host moves them to the message thread. A result owns its files, so a
+  failed or cancelled job leaves the previous one usable.
+- **`Source/App/main_content`** shows one screen at a time: `ui/setup_screen`,
+  `ui/stems_screen`, and the monster screens in `ui/panel_screens` (first run,
+  separating, failed, exported, close prompt). `ui/look`, `ui/widgets` and
+  `ui/monster` hold the shared look; the design is in `docs/gui-mockups/`.
+- **`mm_ui_screens`** (CTest label `gui`, macOS with a login session) drives the real
+  window through every screen with scripted workers, checks for clipped or
+  overlapping content at three sizes, and saves a PNG of each. To refresh
+  `docs/gui-mockups/built/`, run it with that folder as its argument.
 
 ## Still disabled (blocked)
 
