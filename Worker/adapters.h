@@ -41,7 +41,7 @@ using ProgressCb = std::function<bool(const std::string& stage, std::uint64_t do
 bool run_engine(const EngineRequest& req, const ProgressCb& progress,
                 StemMap& stems, FailureCode& reason, ComputeDevice& used);
 
-// Map a catalog model key (e.g. "balanced") to an EngineFamily. Returns false
+// Map a catalog model key (e.g. "balanced", "demucs-fast") to an EngineFamily. Returns false
 // for unknown keys (worker.md: resolve only catalog-approved keys).
 bool engine_family_from_key(const std::string& model_key, EngineFamily& out);
 

@@ -50,6 +50,7 @@ set(MM_CORE_SOURCES
   Source/Jobs/storage_check.cpp
   Source/Models/catalog.cpp
   Source/Models/catalog_sf.cpp
+  Source/Models/demucs_models.cpp
   Source/Models/installation.cpp
   Source/Models/verify.cpp
   Source/Models/model_select.cpp

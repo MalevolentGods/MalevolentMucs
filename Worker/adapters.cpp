@@ -7,6 +7,7 @@
 // always compiled so the protocol contract can be exercised headlessly.
 #include "Worker/adapters.h"
 
+#include "Models/demucs_models.h"
 #include "Worker/demucs_adapter.h"
 
 #include <algorithm>
@@ -17,18 +18,16 @@ namespace {
 
 // Validate that the requested mode is one a given family advertises.
 // (data-model.md label set; worker.md Stem Fission dispatch.)
-bool mode_advertised(EngineFamily f, int mode) {    switch (f) {
-        case EngineFamily::balanced:            return mode == 2 || mode == 4;
-        case EngineFamily::stem_fission_small:  return mode == 2 || mode == 4;
-        case EngineFamily::stem_fission_large:  return mode == 2 || mode == 4;
-    }
-    return false;
+bool mode_advertised(EngineFamily f, int mode) {
+    if (const DemucsModel* m = find_demucs_model(f))
+        return mode == 2 || mode == static_cast<int>(m->parts.size());
+    return mode == 2 || mode == 4; // Stem Fission
 }
 
 } // namespace
 
 bool engine_family_from_key(const std::string& model_key, EngineFamily& out) {
-    if (model_key == "balanced")                 { out = EngineFamily::balanced; return true; }
+    if (const DemucsModel* m = find_demucs_model(model_key)) { out = m->family; return true; }
     if (model_key == "stem-fission-v1-small")   { out = EngineFamily::stem_fission_small; return true; }
     if (model_key == "stem-fission-v1-large")   { out = EngineFamily::stem_fission_large; return true; }
     return false;
@@ -53,10 +52,9 @@ bool run_engine(const EngineRequest& req, const ProgressCb& progress,
     // Emit a load progress tick (contracts/worker.md: progress within load).
     if (progress) progress("load", 0, 1);
 
-    // Dispatch to the Balanced engine adapter (T016). The Stem Fission adapter
-    // (T062) is added here once its vendored weights/adapter are available.
-    if (req.family == EngineFamily::balanced)
-        return run_balanced(req, progress, stems, reason, used);
+    // Stem Fission runs in its own Python worker, never here.
+    if (const DemucsModel* m = find_demucs_model(req.family))
+        return run_demucs(*m, req, progress, stems, reason, used);
 
     reason = FailureCode::model_invalid; // engine family not linked/available
     return false;

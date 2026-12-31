@@ -1,9 +1,9 @@
-// demucs_adapter.cpp - Balanced (HTDemucs 4-source) native adapter (T016).
+// demucs_adapter.cpp - native adapter for every Demucs model (T016).
 //
 // Requires MM_HAVE_DEMUCS (built when MM_ENABLE_ENGINE=ON with vendored
 // demucs.cpp + Eigen + BLAS). Reads headerless little-endian interleaved stereo
-// float32 input, runs demucs.cpp 4-source inference (7.8s windows, 25% overlap,
-// shift; see model_apply.cpp), and writes per-part outputs as headerless f32 in
+// float32 input, runs the network (7.8s windows, 25% overlap, shift; see
+// model_apply.cpp), and writes per-part outputs as headerless f32 in
 // the private output dir, one label per part, same encoding + length as input.
 #include "Worker/demucs_adapter.h"
 
@@ -12,7 +12,6 @@
 #include "Protocol/diagnostics.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -34,8 +33,64 @@ namespace {
 
 #if defined(MM_HAVE_DEMUCS)
 
-// Labels in the order the network emits its sources (demucs.cpp cli-apps).
-constexpr std::array<const char*, 4> kBalancedLabels = {"drums","bass","other","vocals"};
+// The loaded weights: one hybrid transformer, one per part for the specialist
+// models, or the older v3 network without a transformer (Fast).
+struct Networks {
+    std::vector<std::unique_ptr<demucscpp::demucs_model>> ht;
+    std::unique_ptr<demucscpp_v3::demucs_v3_model> v3;
+
+    bool load(const DemucsModel& spec, const std::filesystem::path& root) {
+        for (const auto& f : spec.files) {
+            const auto path = root / f.name;
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec)) return false;
+            if (spec.family == EngineFamily::demucs_fast) {
+                v3 = std::make_unique<demucscpp_v3::demucs_v3_model>();
+                if (!demucscpp_v3::load_demucs_v3_model(path.string(), v3.get())) return false;
+                continue;
+            }
+            auto m = std::make_unique<demucscpp::demucs_model>();
+            if (!demucscpp::load_demucs_model(path.string(), m.get())) return false;
+            if (m->is_4sources != (spec.parts.size() == 4)) return false;
+            ht.push_back(std::move(m));
+        }
+        return true;
+    }
+};
+
+// CPU inference of one window. The buffers are reused between windows.
+class CpuDemucs {
+public:
+    CpuDemucs(const Networks& nets, int segment, int sources) : nets_(nets), sources_(sources) {
+        if (nets.v3) v3_ = std::make_unique<demucscpp_v3::demucs_v3_segment_buffers>(2, segment, sources);
+        else ht_ = std::make_unique<demucscpp::demucs_segment_buffers>(2, segment, sources);
+        stft_ = std::make_unique<demucscpp::stft_buffers>(v3_ ? v3_->padded_segment_samples
+                                                              : ht_->padded_segment_samples);
+    }
+    // `emit(source, targets)` receives each finished source of targets_out.
+    template <class Emit>
+    void run(const Eigen::MatrixXf& mix, const demucscpp::ProgressCallback& cb, Emit&& emit) {
+        if (v3_) {
+            v3_->mix = mix;
+            demucscpp_v3::model_v3_inference(*nets_.v3, *v3_, *stft_, cb, 0.0f, 1.0f);
+            for (int s = 0; s < sources_; ++s) emit(s, v3_->targets_out);
+            return;
+        }
+        for (std::size_t i = 0; i < nets_.ht.size(); ++i) {
+            ht_->mix = mix;
+            demucscpp::model_inference(*nets_.ht[i], *ht_, *stft_, cb, 0.0f, 1.0f);
+            if (nets_.ht.size() > 1) emit(static_cast<int>(i), ht_->targets_out); // specialist i
+            else for (int s = 0; s < sources_; ++s) emit(s, ht_->targets_out);
+        }
+    }
+
+private:
+    const Networks& nets_;
+    int sources_;
+    std::unique_ptr<demucscpp::demucs_segment_buffers> ht_;
+    std::unique_ptr<demucscpp_v3::demucs_v3_segment_buffers> v3_;
+    std::unique_ptr<demucscpp::stft_buffers> stft_;
+};
 
 // Segment geometry (computed at runtime from demucs.cpp constants).
 namespace {
@@ -125,30 +180,24 @@ bool write_part_f32(const EngineRequest& req, const float* data, std::size_t cou
 
 } // namespace
 
-bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
-                  StemMap& out, FailureCode& reason, ComputeDevice& used) {
+bool run_demucs(const DemucsModel& spec, const EngineRequest& req, const ProgressCb& progress,
+                StemMap& out, FailureCode& reason, ComputeDevice& used) {
     used = ComputeDevice::cpu;
 #if !defined(MM_HAVE_DEMUCS)
     // Engine stack not linked. Safe, non-retryable failure -> host recovery.
+    (void)spec; (void)req; (void)progress; (void)out;
     reason = FailureCode::model_invalid;
     return false;
 #else
-    // HTDemucs only understands 44.1 kHz; the host converts (contracts/worker.md).
+    // Demucs only understands 44.1 kHz; the host converts (contracts/worker.md).
     if (req.rate != static_cast<std::uint64_t>(demucscpp::SUPPORTED_SAMPLE_RATE)) {
         reason = FailureCode::input_invalid;
         return false;
     }
 
-    std::filesystem::path model_root(req.model_root);
-    auto model_file = model_root / "demucs.ggml";
-    if (!std::filesystem::exists(model_file)) { reason = FailureCode::model_invalid; return false; }
-
-    demucscpp::demucs_model model{};
-    if (!demucscpp::load_demucs_model(model_file.string(), &model)) {
-        reason = FailureCode::model_invalid;
-        return false;
-    }
-    if (!model.is_4sources) { reason = FailureCode::model_invalid; return false; }
+    Networks nets;
+    if (!nets.load(spec, req.model_root)) { reason = FailureCode::model_invalid; return false; }
+    const int parts = static_cast<int>(spec.parts.size());
 
     std::filesystem::path in_path = std::filesystem::path(req.output_dir) / req.input_path;
 
@@ -174,25 +223,25 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     const float sd = stats.std(req.frames);
 
     // ---- Output writers (one headerless f32 per part) ----------------------
-    std::vector<std::vector<float>> part_buf(4);
-    for (int t = 0; t < 4; ++t)
+    std::vector<std::vector<float>> part_buf(spec.parts.size());
+    for (int t = 0; t < parts; ++t)
         part_buf[t].resize(static_cast<std::size_t>(req.frames) * 2, 0.0f);
 
     // Exact silence bypass (research.md §3): an all-zero track yields zero stems.
     if (all_silent) {
         out.labels.clear();
-        for (int t = 0; t < 4; ++t) {
+        for (int t = 0; t < parts; ++t) {
             if (!write_part_f32(req, part_buf[t].data(), part_buf[t].size(),
-                                kBalancedLabels[t], reason))
+                                spec.parts[t], reason))
                 return false;
-            out.labels.push_back({kBalancedLabels[t], std::string(kBalancedLabels[t]) + ".f32"});
+            out.labels.push_back({spec.parts[t], std::string(spec.parts[t]) + ".f32"});
         }
         return true;
     }
 
     out.labels.clear();
-    for (int t = 0; t < 4; ++t)
-        out.labels.push_back({kBalancedLabels[t], std::string(kBalancedLabels[t]) + ".f32"});
+    for (int t = 0; t < parts; ++t)
+        out.labels.push_back({spec.parts[t], std::string(spec.parts[t]) + ".f32"});
 
     auto write_finalized = [&](int source, float l, float r, std::uint64_t frame) {
         // The stream includes `lead` shift-pad frames at the front. Drop them:
@@ -208,17 +257,11 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     StreamingOverlapAdd::Params sp;
     sp.segment = kSegmentSamples;
     sp.stride = kStrideSamples;
-    sp.nb_sources = 4;
+    sp.nb_sources = parts;
     sp.transition_power = demucscpp::TRANSITION_POWER;
     sp.total = lead + req.frames; // includes the shift pad
 
-    // Reusable CPU buffers for the per-window inference, made on first use.
-    struct CpuBuffers {
-        explicit CpuBuffers(int segment) : seg(2, segment, 4), stft(seg.padded_segment_samples) {}
-        demucscpp::demucs_segment_buffers seg;
-        demucscpp::stft_buffers stft;
-    };
-    std::unique_ptr<CpuBuffers> cpu;
+    std::unique_ptr<CpuDemucs> cpu; // made on first use
 
     // The GPU runs whole windows. A window it cannot finish, and all later ones,
     // run on the CPU, so a GPU problem costs time and never the job.
@@ -227,10 +270,12 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     std::vector<float> gpu_mix, gpu_out;
     std::string gpu_problem;
     if (req.device == ComputeDevice::gpu) {
-        gpu = MetalDemucs::create(model, gpu_problem);
+        std::vector<const demucscpp::demucs_model*> ht;
+        for (const auto& m : nets.ht) ht.push_back(m.get());
+        gpu = MetalDemucs::create(ht, nets.v3.get(), parts, gpu_problem);
         if (gpu) {
             gpu_mix.resize(2 * sp.segment);
-            gpu_out.resize(8 * sp.segment);
+            gpu_out.resize(2 * parts * sp.segment);
             used = ComputeDevice::gpu;
         } else {
             std::cerr << redact("GPU not used: " + gpu_problem) << "\n";
@@ -263,7 +308,7 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
                 for (int i = 0; i < chunk_len; ++i)
                     gpu_mix[ch * seg + left_padding + i] = normalized[2 * i + ch];
             if (gpu->run(gpu_mix.data(), gpu_out.data(), gpu_problem)) {
-                for (int s = 0; s < 4; ++s)
+                for (int s = 0; s < parts; ++s)
                     for (int ch = 0; ch < 2; ++ch)
                         for (int k = 0; k < chunk_len; ++k)
                             outp[s][2 * k + ch] = gpu_out[(2 * s + ch) * seg + left_padding + k];
@@ -276,27 +321,19 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
             used = ComputeDevice::cpu;
         }
 #endif
-        if (!cpu) cpu = std::make_unique<CpuBuffers>(seg);
-        auto& buffers = cpu->seg;
-        Eigen::MatrixXf chunk(2, chunk_len);
-        for (int i = 0; i < chunk_len; ++i) { chunk(0,i) = normalized[2*i]; chunk(1,i) = normalized[2*i+1]; }
-        // buffers.mix is 2xsegment; place the chunk with symmetric zero padding.
-        buffers.mix.setZero();
-        buffers.mix.block(0, left_padding, 2, chunk_len) = chunk;
-        // model_inference expects buffers.mix (2xsegment) and produces
-        // buffers.targets_out (4,2,segment) with the center trim applied.
-        demucscpp::model_inference(model, buffers, cpu->stft,
-                                   [&](float, const std::string&) {
-                                       if (progress && !progress("", 0, 0))
-                                           throw InferenceCancelled{};
-                                   },
-                                   0.0f, 1.0f);
-        for (int s = 0; s < 4; ++s)
-            for (int k = 0; k < chunk_len; ++k) {
-                int cidx = k + left_padding; // undo center trim
-                outp[s][2*k]   = buffers.targets_out(s, 0, cidx);
-                outp[s][2*k+1] = buffers.targets_out(s, 1, cidx);
-            }
+        if (!cpu) cpu = std::make_unique<CpuDemucs>(nets, seg, parts);
+        Eigen::MatrixXf mix = Eigen::MatrixXf::Zero(2, seg);
+        for (int i = 0; i < chunk_len; ++i)
+            for (int ch = 0; ch < 2; ++ch) mix(ch, left_padding + i) = normalized[2 * i + ch];
+        cpu->run(mix,
+                 [&](float, const std::string&) {
+                     if (progress && !progress("", 0, 0)) throw InferenceCancelled{};
+                 },
+                 [&](int s, const auto& targets) {
+                     for (int k = 0; k < chunk_len; ++k)
+                         for (int ch = 0; ch < 2; ++ch)
+                             outp[s][2 * k + ch] = targets(s, ch, k + left_padding); // undo center trim
+                 });
         ++windows_done;
         report();
     };
@@ -316,9 +353,9 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     if (!ok || cancelled) { reason = FailureCode::inference_failed; return false; }
 
     // Write each completed part to disk.
-    for (int t = 0; t < 4; ++t) {
+    for (int t = 0; t < parts; ++t) {
         if (!write_part_f32(req, part_buf[t].data(), part_buf[t].size(),
-                            kBalancedLabels[t], reason))
+                            spec.parts[t], reason))
             return false;
     }
     return true;
