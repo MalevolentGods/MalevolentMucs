@@ -194,16 +194,37 @@ def check_request(request):
         raise Failure("BAD_REQUEST", "unsupported request")
 
 
-def serve(work, root):
+def split(request, work, root, cancelled, progress):
+    """Returns the stem files and the device that made them."""
+    device = pick_device(request, root)
+    try:
+        files = separate(request, work, root, device, cancelled, progress)
+    except RuntimeError as error:
+        # The CPU needs even more memory, so it cannot help when that ran out.
+        if device == "cpu" or cancelled.is_set() or is_out_of_memory(error):
+            raise
+        print(f"{device}: {error}; continuing on the CPU", file=sys.stderr)
+        device = "cpu"
+        files = separate(request, work, root, device, cancelled, progress)
+    return files, "cpu" if device == "cpu" else "gpu"
+
+
+def serve(work, root, check=check_request, run=split):
+    """Protocol v1 over stdin and stdout. Also used by demucs_gpu_worker.py."""
     # Libraries may print. Only events may reach the host.
     events = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
     os.dup2(2, 1)
+    # Read the control pipe under another number and leave standard input empty.
+    # On Windows, a library that looks at standard input while a thread waits on
+    # it hangs until the next line arrives.
+    control = os.fdopen(os.dup(0), "r", encoding="utf-8")
+    os.dup2(os.open(os.devnull, os.O_RDONLY), 0)
 
     lines = queue.Queue()
     cancelled = threading.Event()
 
     def read():
-        for number, line in enumerate(sys.stdin):
+        for number, line in enumerate(control):
             if number == 0:
                 lines.put(line)
             elif '"cancel"' in line:
@@ -226,25 +247,16 @@ def serve(work, root):
         try:
             request = json.loads(lines.get())
             job = str(request["job"])
-            check_request(request)
+            check(request)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             raise Failure("BAD_REQUEST", str(error)) from error
         emit("accepted")
         progress("load", 0, 1)
-        device = pick_device(request, root)
-        try:
-            files = separate(request, work, root, device, cancelled, progress)
-        except RuntimeError as error:
-            # The CPU needs even more memory, so it cannot help when that ran out.
-            if device == "cpu" or cancelled.is_set() or is_out_of_memory(error):
-                raise
-            print(f"{device}: {error}; continuing on the CPU", file=sys.stderr)
-            device = "cpu"
-            files = separate(request, work, root, device, cancelled, progress)
+        files, device = run(request, work, root, cancelled, progress)
         if cancelled.is_set():
             raise Cancelled
         emit("complete", frames=int(request["frames"]), rate=RATE, channels=2, stems=files,
-             device="cpu" if device == "cpu" else "gpu")
+             device=device)
         return 0
     except Cancelled:
         emit("cancelled")
@@ -260,7 +272,7 @@ def serve(work, root):
             code = "RESOURCE_LIMIT"
         elif isinstance(error, OSError):
             code = "IO_ERROR"
-        print(f"stem fission: {type(error).__name__}: {error}", file=sys.stderr)
+        print(f"worker: {type(error).__name__}: {error}", file=sys.stderr)
         emit("failed", stage=stage, code=code, retryable=False)
         return 1
 

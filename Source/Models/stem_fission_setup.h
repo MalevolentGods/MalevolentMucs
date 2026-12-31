@@ -28,6 +28,14 @@ namespace mm {
 
 enum class HostOs { macos, windows, other };
 
+enum class GpuVendor { nvidia, amd, intel, other };
+
+struct GpuCard {
+    std::string name;   // as Windows shows it
+    GpuVendor vendor = GpuVendor::other;
+    std::string driver; // the maker's own number: "581.42", "26.8.1"; may be empty
+};
+
 struct HostSystem {
     HostOs os = HostOs::other;
     std::string os_version;           // "15.2"; Windows: "10" or "11"
@@ -35,6 +43,7 @@ struct HostSystem {
     std::uint64_t memory_bytes = 0;   // 0 when unknown
     std::uint64_t free_disk_bytes = 0;
     bool has_vc_runtime = true;       // Windows: PyTorch needs Microsoft's Visual C++ runtime
+    std::vector<GpuCard> gpus;        // Windows only
 };
 // free space is measured where `root` is or will be.
 HostSystem detect_host(const std::filesystem::path& root);

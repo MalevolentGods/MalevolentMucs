@@ -80,6 +80,7 @@ SetupScreen::SetupScreen()
       parts_({"4 parts", "2 parts"}, "Split into"),
       device_title_(display_font(21), col::cream, 1.448f),
       device_({"GPU", "CPU"}, "Run on"),
+      remove_gpu_("Remove", PillButton::Kind::secondary, 13.0f),
       bleed_note_(body_font(14), col::mute),
       folder_label_(body_font(13), col::mute),
       folder_({}),
@@ -121,13 +122,15 @@ SetupScreen::SetupScreen()
     separate_.onClick = [this] { if (on_separate) on_separate(); };
     parts_.on_change = [this](int i) { if (on_parts) on_parts(i == 0 ? 4 : 2); };
     device_.on_change = [this](int i) { if (on_device) on_device(i == 0); };
+    remove_gpu_.setTitle("Remove GPU files");
+    remove_gpu_.onClick = [this] { if (on_remove_gpu) on_remove_gpu(); };
     unlimited_.onClick = [this] { if (on_unlimited) on_unlimited(unlimited_.getToggleState()); };
     folder_.on_change = [this](const juce::String& f) { if (on_folder) on_folder(f); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*>{
              &title_, &back_, &monster_, &file_, &info_, &hint_, &choose_, &youtube_title_, &youtube_link_,
              &youtube_import_, &youtube_rights_, &youtube_note_, &model_title_, &split_title_, &parts_,
-             &device_title_, &device_, &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
+             &device_title_, &device_, &remove_gpu_, &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
         addAndMakeVisible(c);
     refresh();
 }
@@ -222,6 +225,7 @@ void SetupScreen::refresh() {
     device_title_.setVisible(s_.gpu_available);
     device_.setVisible(s_.gpu_available);
     device_.select(s_.use_gpu ? 0 : 1);
+    remove_gpu_.setVisible(s_.gpu_available && s_.gpu_removable);
     part_names_.clear();
     for (auto& p : r.expected_parts) {
         auto* t = part_names_.add(new TextBlock(semi_font(16), part_colour(p)));
@@ -307,7 +311,10 @@ void SetupScreen::resized() {
     auto choices = r.removeFromTop(42);
     if (s_.gpu_available) { // two columns, so that the panel keeps its height
         const int w = (r.getWidth() - 24) / 2;
-        device_title_.setBounds(titles.removeFromRight(w));
+        auto device = titles.removeFromRight(w);
+        if (remove_gpu_.isVisible())
+            remove_gpu_.setBounds(device.removeFromRight(remove_gpu_.ideal_width(10)).withSizeKeepingCentre(remove_gpu_.ideal_width(10), 28));
+        device_title_.setBounds(device);
         device_.setBounds(choices.removeFromRight(w));
         titles.removeFromRight(24);
         choices.removeFromRight(24);

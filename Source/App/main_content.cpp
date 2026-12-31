@@ -29,7 +29,7 @@ MainContent::MainContent(AppController& ctrl)
     addChildComponent(dialog_);
 
     gpu_available_ = ui::gpu_supported();
-    if (gpu_available_) ctrl_.set_device(ComputeDevice::gpu);
+    if (gpu_available_ || ctrl_.gpu_support_installed()) ctrl_.set_device(ComputeDevice::gpu);
 
     // ---- first run
     first_run_.on_download = [this] { open_model("balanced"); };
@@ -50,10 +50,25 @@ MainContent::MainContent(AppController& ctrl)
         dialog_model_ = id;
         const auto* e = ctrl_.catalog().find_id(id);
         setup_.setEnabled(false);
+        dialog_.set_gpu_support(false);
         dialog_.show_remove(u8(AppController::model_name(id)), e ? e->total_bytes : 0);
     };
     setup_.on_parts = [this](int n) { ctrl_.set_mode(n); refresh_setup(); };
-    setup_.on_device = [this](bool gpu) { ctrl_.set_device(gpu ? ComputeDevice::gpu : ComputeDevice::cpu); refresh_setup(); };
+    setup_.on_device = [this](bool gpu) {
+        // Choosing the GPU on Windows first offers to get what it needs.
+        if (gpu && ctrl_.gpu_support_offered() && !ctrl_.gpu_support_installed()) {
+            open_model(AppController::kGpuSupportId);
+            return;
+        }
+        ctrl_.set_device(gpu ? ComputeDevice::gpu : ComputeDevice::cpu);
+        refresh_setup();
+    };
+    setup_.on_remove_gpu = [this] {
+        dialog_model_ = AppController::kGpuSupportId;
+        setup_.setEnabled(false);
+        dialog_.set_gpu_support(true);
+        dialog_.show_remove(u8(AppController::model_name(dialog_model_)), 0);
+    };
     setup_.on_youtube = [this](const RightsConfirmation& r) {
         youtube_rights_ = r;
         if (ctrl_.youtube_ready()) import_youtube();
@@ -77,7 +92,11 @@ MainContent::MainContent(AppController& ctrl)
         refresh_setup();
     };
     dialog_.on_stop = [this] { dialog_.set_stopping(); ctrl_.cancel_model_setup(); };
-    dialog_.on_use = [this] { ctrl_.select_model(dialog_model_); dialog_.close(); };
+    dialog_.on_use = [this] {
+        if (dialog_model_ == AppController::kGpuSupportId) ctrl_.set_device(ComputeDevice::gpu);
+        else ctrl_.select_model(dialog_model_);
+        dialog_.close();
+    };
     dialog_.on_remove = [this] {
         notice_ = u8(ctrl_.remove_model(dialog_model_));
         dialog_.close();
@@ -212,17 +231,20 @@ void MainContent::resized() {
 // ---- models --------------------------------------------------------------------
 
 void MainContent::open_model(const std::string& id) {
-    if (ctrl_.select_model(id)) { refresh_setup(); return; }
+    const bool gpu = id == AppController::kGpuSupportId;
+    if (!gpu && ctrl_.select_model(id)) { refresh_setup(); return; }
     const auto name = u8(AppController::model_name(id));
     notice_ = {};
     setup_.setEnabled(false); // keeps the keyboard and screen readers in the popup
     first_run_.setEnabled(false);
     if (ctrl_.setting_up()) { // one at a time: show the one that runs
         dialog_model_ = ctrl_.setup_model_id();
+        dialog_.set_gpu_support(dialog_model_ == AppController::kGpuSupportId);
         dialog_.show_running(u8(AppController::model_name(dialog_model_)), ctrl_.setup_progress());
         return;
     }
     dialog_model_ = id;
+    dialog_.set_gpu_support(gpu);
     dialog_.show_requirements(name, ctrl_.model_plan(id));
 }
 
@@ -235,7 +257,8 @@ void MainContent::setup_done(const std::string& id, const SetupResult& r) {
     } else {
         notice_ = r.ok ? name + " is ready to use." : r.cancelled ? juce::String() : name + ": " + u8(r.message);
     }
-    if (r.ok) any_model(); // the first one is chosen without asking
+    if (r.ok && id == AppController::kGpuSupportId) ctrl_.set_device(ComputeDevice::gpu);
+    else if (r.ok) any_model(); // the first one is chosen without asking
     if (screen_ == AppScreen::setup) refresh_setup();
 }
 
@@ -251,8 +274,10 @@ void MainContent::refresh_setup() {
     s.models = ctrl_.setup_model();
     s.setup_percent = ui::setup_percent(ctrl_.setup_progress());
     s.has_result = ctrl_.has_stems();
-    s.gpu_available = gpu_available_;
-    s.use_gpu = ctrl_.device() == ComputeDevice::gpu;
+    const bool offered = ctrl_.gpu_support_offered(), installed = offered && ctrl_.gpu_support_installed();
+    s.gpu_available = gpu_available_ || offered;
+    s.gpu_removable = installed;
+    s.use_gpu = ctrl_.device() == ComputeDevice::gpu && (gpu_available_ || installed);
     s.importing = importing_;
     s.import_stage = import_stage_;
     s.import_error = import_error_;

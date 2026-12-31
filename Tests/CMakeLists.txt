@@ -84,6 +84,10 @@ mm_register_test(stem_fission offline
 mm_register_test(stem_fission_setup offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/stem_fission_setup_test.cpp)
 mm_uses_scripts(mm_stem_fission_setup)
+mm_register_test(gpu_support offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/gpu_support_test.cpp)
+target_link_libraries(mm_gpu_support PRIVATE mm_app_core)
+mm_uses_scripts(mm_gpu_support)
 mm_register_test(demucs_setup offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/demucs_setup_test.cpp)
 

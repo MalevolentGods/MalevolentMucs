@@ -30,6 +30,7 @@
 #include "Models/demucs_setup.h"
 #include "Models/model_select.h"
 #include "Models/stem_fission_setup.h"
+#include "Models/gpu_support.h"
 
 #include <atomic>
 #include <cstdint>
@@ -121,6 +122,15 @@ public:
     // False for a Balanced model that came with the app.
     bool model_removable(const std::string& id) const;
     static std::string model_name(const std::string& id);
+
+    // ---- graphics card splitting on Windows (Models/gpu_support.h) -----------
+    // Set up, watched and removed like a model, under this id.
+    static constexpr const char* kGpuSupportId = "gpu-support";
+    // The chosen model can use a graphics card here once GPU support is set up.
+    bool gpu_support_offered() const;
+    bool gpu_support_installed() const;
+    void set_gpu_host(HostSystem h) { gpu_host_ = std::move(h); }         // for tests
+    void set_gpu_sources(StemFissionSources s) { gpu_.set_sources(std::move(s)); } // for tests
 
     // ---- model downloads, and the Python runtime of Stem Fission ------------
     // Nothing is downloaded before start_model_setup, which the host calls only
@@ -220,6 +230,7 @@ public:
         paths_ = p;
         setup_ = StemFissionSetup(p.stem_fission_dir, p.worker_dir);
         demucs_ = DemucsSetup(p.models_dir);
+        gpu_ = GpuSupport(p.stem_fission_dir, p.worker_dir);
     }
     const AppPaths& paths() const { return paths_; }
     const Catalog& catalog() const { return catalog_; }
@@ -230,6 +241,8 @@ private:
     struct Job {
         std::shared_ptr<const Recording> recording;
         SeparationRequest request;
+        // The built-in engine, for when the graphics card fails.
+        std::optional<SeparationRequest> fallback;
         int parts = 4;
     };
     // Convert to the model rate, run the worker, convert the stems back, combine
@@ -247,6 +260,9 @@ private:
 
     std::filesystem::path demucs_dir(const std::string& id) const; // holds the weights
     DemucsSetup demucs_{{}};
+    GpuSupport gpu_{{}, {}};
+    std::optional<HostSystem> gpu_host_;
+    HostSystem gpu_host() const; // this computer, with its graphics cards
     StemFissionSetup setup_{{}, {}};
     std::atomic<bool> setting_up_{false};
     std::atomic<bool> cancel_setup_{false};

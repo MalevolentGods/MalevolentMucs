@@ -27,6 +27,8 @@ public:
     void show_remove(const juce::String& model, std::uint64_t bytes);
     void close();
     View view() const { return view_; }
+    // The popup is about GPU support, not a model.
+    void set_gpu_support(bool b) { gpu_support_ = b; }
 
     std::function<void()> on_install, on_stop, on_use, on_remove, on_closed;
 
@@ -40,6 +42,7 @@ private:
     void open(View v, const juce::String& heading, const juce::String& text);
 
     View view_ = View::hidden;
+    bool gpu_support_ = false;
     juce::Rectangle<int> panel_;
     TextBlock heading_, text_, problem_, details_, step_, footer_;
     juce::OwnedArray<CheckRow> rows_;

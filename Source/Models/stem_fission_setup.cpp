@@ -1,16 +1,13 @@
 // stem_fission_setup.cpp - optional Python runtime and weights for Stem Fission.
 #include "Models/stem_fission_setup.h"
 
-#include "Models/download.h"
-#include "Platform/process.h"
+#include "Models/setup_run.h"
+#include "Models/gpu_support.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
-#include <map>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -30,13 +27,10 @@ constexpr const char* kStemFissionCommit = "68b464ecb92f6d6b60747e52a46279b77e40
 
 #if defined(_WIN32)
 constexpr HostOs kThisOs = HostOs::windows;
-constexpr const char* kUvName = "uv.exe";
 #elif defined(__APPLE__)
 constexpr HostOs kThisOs = HostOs::macos;
-constexpr const char* kUvName = "uv";
 #else
 constexpr HostOs kThisOs = HostOs::other;
-constexpr const char* kUvName = "uv";
 #endif
 
 // Python, PyTorch and uv. Measured from the pinned macOS files. PyTorch on
@@ -52,28 +46,6 @@ std::uint64_t memory_needed(const ModelEntry& m) {
 }
 
 int major(const std::string& version) { return std::atoi(version.c_str()); }
-
-std::string read_text(const fs::path& p) {
-    std::ifstream f(p, std::ios::binary);
-    return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
-}
-
-bool write_text(const fs::path& p, const std::string& text) {
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    f << text;
-    return f.good();
-}
-
-std::uint64_t folder_size(const fs::path& dir) {
-    std::uint64_t total = 0;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end;
-         !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        if (it->is_regular_file(e2) && !it->is_symlink(e2)) total += size_of(it->path());
-    }
-    return total;
-}
 
 } // namespace
 
@@ -110,6 +82,7 @@ HostSystem detect_host(const fs::path& root) {
     wchar_t dir[MAX_PATH];
     const UINT n = ::GetSystemDirectoryW(dir, MAX_PATH);
     std::error_code found;
+    h.gpus = detect_gpus();
     h.has_vc_runtime = fs::exists(fs::path(std::wstring(dir, n)) / "msvcp140_atomic_wait.dll", found);
 #endif
     // The folder may not exist yet: ask about the nearest one that does.
@@ -242,90 +215,25 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
 
 // ---- installation --------------------------------------------------------------
 
-// One installation run. Each step returns false after filling in `result`.
-struct StemFissionSetup::Run {
+namespace {
+
+struct Install {
     const StemFissionSetup& setup;
-    const std::function<void(const SetupProgress&)>& on_progress;
-    const std::function<bool()>& cancelled;
-    SetupResult result;
-    SetupProgress now;
-    std::chrono::steady_clock::time_point last_report{};
-
-    bool keep_going() const { return !cancelled || !cancelled(); }
-
-    void report(SetupStep step, std::uint64_t done, std::uint64_t total) {
-        now = {step, done, total};
-        if (on_progress) on_progress(now);
-    }
-
-    bool fail(std::string message, bool with_log = true) {
-        if (!keep_going()) { result.cancelled = true; result.message = "Setup stopped."; return false; }
-        result.message = std::move(message);
-        if (with_log) {
-            auto log = read_text(setup.root_ / "setup.log");
-            result.details = log.size() > 1500 ? log.substr(log.size() - 1500) : log;
-        }
-        return false;
-    }
-
-    ProgramResult run(std::vector<std::string> argv, std::map<std::string, std::string> env,
-                      const std::function<void()>& tick = {}) {
-        ProcessSpec spec;
-        spec.argv = std::move(argv);
-        spec.env = std::move(env);
-        // The user's own Python and uv settings must not leak in.
-        spec.drop_env = {"UV_", "PIP_", "PYTHON", "VIRTUAL_ENV", "CONDA_"};
-        spec.log = setup.root_ / "setup.log";
-        return run_process(spec, [&] { if (tick) tick(); return keep_going(); });
-    }
-
-    ProgramResult uv(std::vector<std::string> args, const std::function<void()>& tick = {}) {
-        args.insert(args.begin(), path_utf8(setup.root_ / "tools" / kUvName));
-        return run(std::move(args), {{"UV_CACHE_DIR", path_utf8(setup.root_ / "cache")},
-                                     {"UV_PYTHON_INSTALL_DIR", path_utf8(setup.root_ / "python")},
-                                     {"UV_PYTHON_INSTALL_BIN", "0"},      // nothing on the user's PATH
-                                     {"UV_PYTHON_INSTALL_REGISTRY", "0"}, // nor in the Windows registry
-                                     {"UV_NO_CONFIG", "1"},
-                                     {"UV_NO_PROGRESS", "1"}}, tick);
-    }
-
-    bool download(const Download& file, SetupStep step, std::uint64_t before, std::uint64_t total) {
-        const auto r = download_file(file, setup.root_ / "setup.log",
-                                     [&](std::uint64_t n) { report(step, before + n, total); }, [this] { return keep_going(); });
-        return r.ok || fail(r.message, r.from_curl);
-    }
+    const fs::path& worker_dir;
+    SetupRun run;
 
     bool runtime() {
-        const auto& s = setup.sources_;
-        const auto& root = setup.root_;
+        const auto& s = run.sources;
+        const auto& root = run.root;
         std::error_code ec;
         fs::remove(root / "env-ready", ec);
 
-        const fs::path tools = root / "tools";
-        fs::create_directories(tools, ec);
-        const fs::path archive = tools / (s.uv_url.ends_with(".zip") ? "uv.zip" : "uv.tar.gz");
-        report(SetupStep::python, 0, 0);
-        if (!download({s.uv_url, archive, s.uv_bytes, s.uv_sha256, "the Python installer"}, SetupStep::python, 0, 0))
-            return false;
-        std::vector<std::string> unpack{system_tool("tar"), "-xf", path_utf8(archive), "-C", path_utf8(tools)};
-        if (archive.extension() == ".gz") unpack.push_back("--strip-components=1");
-        if (!run(unpack, {}).ok()) return fail("Could not unpack the Python installer.");
+        // Graphics card support may already live in this environment: keep it.
+        const bool shared = fs::exists(root / "graphics", ec) && fs::exists(run.python(), ec);
+        if (!run.prepare(!shared)) return false;
 
-        if (!uv({"python", "install", s.python_version}).ok())
-            return fail("Could not download Python. Check the internet connection, then try again.");
-        if (!uv({"venv", "--clear", "--managed-python", "--python", s.python_version, path_utf8(root / "env")}).ok())
-            return fail("Could not set up Python.");
-
-        // PyTorch. The size is unknown up front, so report what has arrived.
-        report(SetupStep::packages, 0, 0);
-        const auto arrived = [this, &root] {
-            const auto t = std::chrono::steady_clock::now();
-            if (t - last_report < std::chrono::seconds(1)) return;
-            last_report = t;
-            report(SetupStep::packages, folder_size(root / "cache"), 0);
-        };
-        std::vector<std::string> packages{"pip", "install", "--python", path_utf8(setup.python()), "-r",
-                                          path_utf8(setup.worker_dir_ / "stem_fission_requirements.txt")};
+        run.report(SetupStep::packages, 0, 0);
+        std::vector<std::string> packages{"-r", path_utf8(worker_dir / "stem_fission_requirements.txt")};
 #if defined(_WIN32)
         // Picks PyTorch's build for the graphics card. It is a different file for
         // each card, so only the versions are pinned, not the hashes.
@@ -333,14 +241,14 @@ struct StemFissionSetup::Run {
 #else
         packages.push_back("--require-hashes");
 #endif
-        if (!uv(packages, arrived).ok())
-            return fail("Could not install PyTorch. Check the internet connection and disk space, then try again.");
-        if (!uv({"pip", "install", "--python", path_utf8(setup.python()), "--no-deps", s.package_url}, arrived).ok())
-            return fail("Could not install Stem Fission. Check the internet connection, then try again.");
+        if (!run.pip(packages))
+            return run.fail("Could not install PyTorch. Check the internet connection and disk space, then try again.");
+        if (!run.pip({"--no-deps", s.package_url}))
+            return run.fail("Could not install Stem Fission. Check the internet connection, then try again.");
 
         fs::remove_all(root / "cache", ec);
-        fs::remove_all(tools, ec);
-        if (!write_text(root / "env-ready", s.runtime_id)) return fail("Could not finish the Python setup.", false);
+        fs::remove_all(root / "tools", ec);
+        if (!write_text(root / "env-ready", s.runtime_id)) return run.fail("Could not finish the Python setup.", false);
         return true;
     }
 
@@ -351,8 +259,8 @@ struct StemFissionSetup::Run {
         fs::remove(dir / "ready", ec);
         std::uint64_t before = 0;
         for (auto& f : m.files) {
-            report(SetupStep::model, before, m.total_bytes);
-            if (!download({m.download_reference + f.name, dir / f.name, f.bytes, f.sha256, "the model"},
+            run.report(SetupStep::model, before, m.total_bytes);
+            if (!run.download({m.download_reference + f.name, dir / f.name, f.bytes, f.sha256, "the model"},
                           SetupStep::model, before, m.total_bytes))
                 return false;
             before += f.bytes;
@@ -361,20 +269,23 @@ struct StemFissionSetup::Run {
     }
 
     bool check(const ModelEntry& m) {
-        report(SetupStep::check, 0, 0);
+        run.report(SetupStep::check, 0, 0);
         const auto dir = setup.model_dir(m);
-        const auto r = run({path_utf8(setup.python()), "-I", path_utf8(setup.worker_script()), "--model-root",
+        const auto r = run.run({path_utf8(setup.python()), "-I", path_utf8(setup.worker_script()), "--model-root",
                             path_utf8(dir), "--self-test", m.id}, {});
-        if (!r.ok()) return fail("Everything is downloaded, but Stem Fission did not start on this computer.");
-        if (!write_text(dir / "ready", m.version)) return fail("Could not finish the setup.", false);
+        if (!r.ok()) return run.fail("Everything is downloaded, but Stem Fission did not start on this computer.");
+        if (!write_text(dir / "ready", m.version)) return run.fail("Could not finish the setup.", false);
         return true;
     }
 };
 
+} // namespace
+
 SetupResult StemFissionSetup::install(const ModelEntry& m, const HostSystem& host,
                                       const std::function<void(const SetupProgress&)>& on_progress,
                                       const std::function<bool()>& cancelled) const {
-    Run run{*this, on_progress, cancelled, {}, {}, {}};
+    Install steps{*this, worker_dir_, SetupRun{root_, sources_, on_progress, cancelled}};
+    auto& run = steps.run;
     for (auto& c : plan(m, host).checks)
         if (c.state == SetupCheck::State::problem) {
             run.result.message = "This computer can’t run it yet. " + c.label + ": " + c.text;
@@ -383,7 +294,7 @@ SetupResult StemFissionSetup::install(const ModelEntry& m, const HostSystem& hos
     std::error_code ec;
     fs::create_directories(root_, ec);
     if (ec) { run.result.message = "Could not create " + path_utf8(root_) + "."; return run.result; }
-    run.result.ok = (runtime_installed() || run.runtime()) && run.model(m) && run.check(m);
+    run.result.ok = (runtime_installed() || steps.runtime()) && steps.model(m) && steps.check(m);
     return run.result;
 }
 
@@ -394,7 +305,10 @@ std::string StemFissionSetup::remove(const ModelEntry& m) const {
     fs::remove(model_dir(m) / "ready", ec);
     drop(model_dir(m));
     fs::remove(root_ / "models", ec); // only when empty
-    if (!fs::exists(root_ / "models", ec)) {
+    if (!fs::exists(root_ / "models", ec) && fs::exists(root_ / "graphics", ec)) {
+        // Graphics card support uses the same environment.
+        for (const char* name : {"env-ready", "cache", "tools", "setup.log"}) drop(root_ / name);
+    } else if (!fs::exists(root_ / "models", ec)) {
         for (const char* name : {"env-ready", "env", "python", "cache", "tools", "setup.log"}) drop(root_ / name);
         fs::remove(root_, ec);
     }

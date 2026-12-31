@@ -71,6 +71,8 @@ set(MM_CORE_SOURCES
   Source/Models/availability.cpp
   Source/Models/installer.cpp
   Source/Models/stem_fission_setup.cpp
+  Source/Models/setup_run.cpp
+  Source/Models/gpu_support.cpp
   Source/Platform/process.cpp
   Source/Jobs/sf_dispatch.cpp
   Source/Jobs/model_identity.cpp

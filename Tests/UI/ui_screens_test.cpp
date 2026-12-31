@@ -366,6 +366,49 @@ private:
             click("Run on: GPU");
         }
 
+        // ---- GPU support, as on a Windows PC: choosing the GPU asks first
+        const auto pc = [](const char* card) {
+            return HostSystem{HostOs::windows, "11", true, 64ULL << 30, 500000000000ULL, true, {{card, GpuVendor::amd, "26.8.1"}}};
+        };
+        step([this, pc] {
+            ctrl_->set_gpu_host(pc("AMD Radeon RX 7900 XTX"));
+            ctrl_->set_device(ComputeDevice::cpu);
+            content().show(AppScreen::setup);
+        });
+        click("Run on: GPU");
+        step([this] {
+            EXPECT(has_text("Set up GPU support") && has_text("7900 XTX") && has_text("2.3 GB"));
+            EXPECT(!ctrl_->setting_up() && ctrl_->device() == ComputeDevice::cpu);
+        });
+        shoot("GpuSupport");
+        click("Not now");
+        step([this, pc] { ctrl_->set_gpu_host(pc("AMD Radeon RX 6600")); content().show(AppScreen::setup); });
+        click("Run on: GPU");
+        step([this] { EXPECT(has_text("doesn’t support the AMD Radeon RX 6600")); });
+        shoot("GpuSupport-unsupported");
+        click("Close");
+        step([this, pc] { // as after a finished setup
+            ctrl_->set_gpu_host(pc("AMD Radeon RX 7900 XTX"));
+            const auto root = GpuSupport(paths_.stem_fission_dir, {}).root(GpuVendor::amd);
+            const auto python = GpuSupport(paths_.stem_fission_dir, {}).python(GpuVendor::amd);
+            fs::create_directories(python.parent_path());
+            std::ofstream(python) << "x";
+            std::ofstream(root / "graphics") << "amd torch-2.9.1+rocm7.2.1 demucs-4.1.0";
+            content().show(AppScreen::setup);
+        });
+        click("Run on: GPU");
+        step([this] { EXPECT(ctrl_->job_device() == ComputeDevice::gpu); });
+        shoot("Setup-gpu-support");
+        click("Remove GPU files");
+        shoot("GpuSupport-remove");
+        click("Remove");
+        step([this] {
+            EXPECT(!ctrl_->gpu_support_installed() && ctrl_->job_device() == ComputeDevice::cpu);
+            ctrl_->set_gpu_host({HostOs::macos, "15.2", true, 64ULL << 30, 500000000000ULL, true, {}});
+            if (ui::gpu_supported()) ctrl_->set_device(ComputeDevice::gpu);
+            content().show(AppScreen::setup);
+        });
+
         // ---- a job that crashes at 46%
         step([this] { worker("crash.sh", progress(46) + "sleep 1\nkill -SEGV $$\n"); });
         click("Separate into 4 parts");

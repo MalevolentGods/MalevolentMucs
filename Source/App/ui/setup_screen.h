@@ -18,6 +18,7 @@ struct SetupState {
     bool has_result = false;      // offers the way back to the last stems
     bool gpu_available = false;   // offers the choice between GPU and CPU
     bool use_gpu = false;
+    bool gpu_removable = false;   // GPU support is set up and can be removed
     juce::String importing;       // file being read, or empty
     juce::String import_stage;    // what the import is doing
     juce::String import_error;    // shown in the monster's mouth
@@ -37,6 +38,7 @@ public:
 
     std::function<void()> on_choose, on_cancel_import, on_separate, on_back;
     std::function<void(const std::string& model_id)> on_model, on_remove_model;
+    std::function<void()> on_remove_gpu;
     std::function<void(int)> on_parts;
     std::function<void(bool)> on_unlimited, on_device; // on_device: true for the GPU
     std::function<void(const juce::String&)> on_folder;
@@ -72,6 +74,7 @@ private:
     Segmented parts_;
     TextBlock device_title_;
     Segmented device_;
+    PillButton remove_gpu_;
     juce::OwnedArray<TextBlock> part_names_;
     TextBlock bleed_note_;
     TextBlock folder_label_;

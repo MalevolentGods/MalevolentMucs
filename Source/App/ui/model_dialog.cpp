@@ -126,7 +126,8 @@ void ModelDialog::show_requirements(const juce::String& model, const SetupPlan& 
 
 void ModelDialog::show_running(const juce::String& model, const SetupProgress& p) {
     open(View::running, (p.weights_only ? "Downloading " : "Setting up ") + model,
-         u8("You can hide this and keep using the app. If you stop, the next try continues the model download where it left off."));
+         u8(gpu_support_ ? "You can hide this and keep using the app. If you stop, the next try keeps what has arrived."
+                         : "You can hide this and keep using the app. If you stop, the next try continues the model download where it left off."));
     step_.setVisible(true);
     bar_.setVisible(true);
     primary_.setButtonText("Hide");
@@ -183,7 +184,8 @@ void ModelDialog::show_ready(const juce::String& model) {
 
 void ModelDialog::show_remove(const juce::String& model, std::uint64_t bytes) {
     open(View::remove, "Remove " + model + "?",
-         "This frees at least " + u8(size_text(bytes)) + ". Your recordings and stems stay. To use the model again, you would download it again.");
+         gpu_support_ ? juce::String("Splitting goes back to the processor. Your models, recordings and stems stay. To use the graphics card again, you would download it again.")
+                      : "This frees at least " + u8(size_text(bytes)) + ". Your recordings and stems stay. To use the model again, you would download it again.");
     primary_.setButtonText("Remove");
     secondary_.setButtonText("Keep it");
     resized();

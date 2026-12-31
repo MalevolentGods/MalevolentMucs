@@ -248,7 +248,21 @@ SetupModel AppController::setup_model() const {
 
 // ---- model setup -------------------------------------------------------------
 
+HostSystem AppController::gpu_host() const {
+    return gpu_host_ ? *gpu_host_ : detect_host(paths_.stem_fission_dir);
+}
+
+bool AppController::gpu_support_offered() const {
+    if (!find_demucs_model(review_.model_key)) return false;
+    const auto h = gpu_host();
+    return h.os == HostOs::windows
+        && std::any_of(h.gpus.begin(), h.gpus.end(), [](const GpuCard& c) { return c.vendor != GpuVendor::other; });
+}
+
+bool AppController::gpu_support_installed() const { return gpu_.installed(gpu_host()); }
+
 std::string AppController::model_name(const std::string& id) {
+    if (id == kGpuSupportId) return "GPU support";
     if (const auto* m = find_demucs_model(id)) return m->name;
     if (id == kSmallKey) return "Stem Fission Small";
     if (id == kLargeKey) return "Stem Fission Large";
@@ -275,6 +289,7 @@ bool AppController::select_model(const std::string& id) {
 }
 
 SetupPlan AppController::model_plan(const std::string& id) const {
+    if (id == kGpuSupportId) return gpu_.plan(gpu_host());
     if (const auto* m = find_demucs_model(id)) return demucs_.plan(*m, detect_host(demucs_.root()));
     const ModelEntry* e = catalog_.find_id(id);
     return e ? setup_.plan(*e, detect_host(setup_.root())) : SetupPlan{};
@@ -293,7 +308,8 @@ SetupProgress AppController::setup_progress() const {
 void AppController::start_model_setup(const std::string& id) {
     const ModelEntry* e = catalog_.find_id(id);
     const DemucsModel* demucs = find_demucs_model(id);
-    if (!e || setting_up()) return;
+    const bool gpu = id == kGpuSupportId;
+    if ((!e && !gpu) || setting_up()) return;
     if (setup_thread_.joinable()) setup_thread_.join();
     cancel_setup_.store(false);
     {
@@ -303,7 +319,7 @@ void AppController::start_model_setup(const std::string& id) {
         if (demucs) setup_progress_ = {SetupStep::model, 0, demucs->bytes(), true};
     }
     setting_up_.store(true);
-    setup_thread_ = std::thread([this, id, entry = *e, demucs] {
+    setup_thread_ = std::thread([this, id, entry = e ? *e : ModelEntry{}, demucs, gpu] {
         SetupResult r;
         try {
             const auto progress = [this](const SetupProgress& p) {
@@ -314,8 +330,9 @@ void AppController::start_model_setup(const std::string& id) {
                 if (on_setup_progress) on_setup_progress(p);
             };
             const auto stop = [this] { return cancel_setup_.load(); };
-            r = demucs ? demucs_.install(*demucs, detect_host(demucs_.root()), progress, stop)
-                       : setup_.install(entry, detect_host(setup_.root()), progress, stop);
+            r = gpu      ? gpu_.install(gpu_host(), progress, stop)
+              : demucs   ? demucs_.install(*demucs, detect_host(demucs_.root()), progress, stop)
+                         : setup_.install(entry, detect_host(setup_.root()), progress, stop);
         } catch (const std::exception&) {
             r = {};
             r.message = "Setup failed: not enough memory or disk space.";
@@ -326,6 +343,11 @@ void AppController::start_model_setup(const std::string& id) {
 }
 
 std::string AppController::remove_model(const std::string& id) {
+    if (id == kGpuSupportId) {
+        if (setting_up()) return "Wait for the running setup to finish first.";
+        if (separating()) return "Wait for the running separation to finish first.";
+        return gpu_.remove(gpu_host());
+    }
     const ModelEntry* e = catalog_.find_id(id);
     if (!e || !model_removable(id)) return "This model cannot be removed here.";
     if (setting_up()) return "Wait for the running setup to finish first.";
@@ -513,6 +535,9 @@ int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores) {
 }
 
 ComputeDevice AppController::job_device() const {
+    // On Windows the built-in engine has no GPU path: that takes GPU support.
+    if (find_demucs_model(review_.model_key) && gpu_host().os == HostOs::windows)
+        return device_ == ComputeDevice::gpu && gpu_support_installed() ? ComputeDevice::gpu : ComputeDevice::cpu;
     const ModelEntry* e = find_demucs_model(review_.model_key) ? nullptr : catalog_.find_id(review_.model_key);
     if (!e) return device_;
     if (!setup_.gpu_works(*e)) return ComputeDevice::cpu;
@@ -552,6 +577,13 @@ void AppController::start_separation() {
     req.device = job_device();
     if (find_demucs_model(req.model_key)) {
         req.model_root = path_utf8(demucs_dir(req.model_key));
+        const auto host = gpu_host();
+        if (host.os == HostOs::windows && req.device == ComputeDevice::gpu) {
+            job.fallback = req;
+            job.fallback->device = ComputeDevice::cpu;
+            req.worker_path = path_utf8(gpu_.python(choose_gpu(host).vendor));
+            req.worker_args = {"-I", path_utf8(gpu_.worker_script())};
+        }
     } else {
         // PyTorch uses these only when it runs on the processor.
         req.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
@@ -635,9 +667,21 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     }
     std::vector<float>().swap(audio);
 
-    auto res = run_separation(req,
-        [&](const std::string& stage, std::uint64_t done, std::uint64_t total) { report(stage, done, total); },
-        [&]() { return cancel_.load(std::memory_order_relaxed); });
+    const auto split = [&](const SeparationRequest& with) {
+        return run_separation(with,
+            [&](const std::string& stage, std::uint64_t done, std::uint64_t total) { report(stage, done, total); },
+            [&]() { return cancel_.load(std::memory_order_relaxed); });
+    };
+    auto res = split(req);
+    // Anything that stops the graphics card, a crash of its library included,
+    // leaves the job to the built-in engine. The result says which one ran.
+    if (job.fallback && !cancel_.load()
+        && (res.status == SeparationStatus::failed || res.status == SeparationStatus::launch_failed)) {
+        job.fallback->rate = req.rate;
+        job.fallback->frames = req.frames;
+        report("load", 0, 1);
+        res = split(*job.fallback);
+    }
     std::filesystem::remove(work / req.input, ec);
     if (res.status == SeparationStatus::failed) {
         if (res.code == FailureCode::resource_limit)

@@ -73,7 +73,8 @@ if(WIN32 AND MM_FFMPEG_ENABLED)
 endif()
 
 # The Stem Fission worker runs in the optional Python that the app sets up.
-foreach(f stem_fission_worker.py stem_fission_requirements.txt)
+foreach(f stem_fission_worker.py stem_fission_requirements.txt
+            demucs_gpu_worker.py demucs_gpu_requirements.txt demucs_gpu_amd_requirements.txt)
   target_sources(mm_app PRIVATE "${PROJECT_SOURCE_DIR}/Worker/${f}")
   set_source_files_properties("${PROJECT_SOURCE_DIR}/Worker/${f}" PROPERTIES
       HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION Resources)
