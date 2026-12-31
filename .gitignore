@@ -39,10 +39,19 @@ stage/
 artifacts/
 cmake-build-*
 
+# --- Third-party source (pinned in cmake/deps/lock.json, fetched separately) ---
+/cmake/deps/*
+!/cmake/deps/lock.json
+
+# --- Agent worktrees and Python caches ---
+/.claude/worktrees/
+__pycache__/
+*.pyc
+
 # --- Model artifacts (never commit weights) ---
 # Weights are downloaded separately per constitution IV; keep them out of git
 # and track provenance via manifest + NOTICES rather than the binaries.
-/models/
+/models
 *.ggml
 *.bin
 weights/
@@ -51,6 +60,8 @@ weights/
 # --- Object / test output, fixtures excluding sensitive ---
 Tests/Qualification/fixtures/
 Tests/Qualification/reference-*/
+# Captured YouTube pages hold personal data (public IP address)
+Tests/fixtures/*.html
 
 # --- Logs ---
 *.log
