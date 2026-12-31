@@ -30,8 +30,8 @@ namespace {
 
 #if defined(MM_HAVE_DEMUCS)
 
-// Ordered output labels for the Balanced 4-source model.
-constexpr std::array<const char*, 4> kBalancedLabels = {"vocals","drums","bass","other"};
+// Labels in the order the network emits its sources (demucs.cpp cli-apps).
+constexpr std::array<const char*, 4> kBalancedLabels = {"drums","bass","other","vocals"};
 
 // Segment geometry (computed at runtime from demucs.cpp constants).
 namespace {
