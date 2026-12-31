@@ -24,12 +24,12 @@ const char* mac_speed(EngineFamily f) {
     }
 }
 
+// For a 4-minute song, measured on a Ryzen 7 7800X3D (docs/windows.md).
 const char* pc_speed(EngineFamily f) {
     switch (f) {
-        case EngineFamily::demucs_fast:         return "Runs on the processor. The quickest of the Demucs models there.";
-        case EngineFamily::demucs_high_quality: return "Runs on the processor, about four times as long as Balanced.";
-        case EngineFamily::demucs_extended:     return "Runs on the processor, about as fast as Balanced.";
-        default:                                return "Runs on the processor. Expect a few minutes for a song.";
+        case EngineFamily::demucs_fast:         return "About 2 minutes for a 4-minute song on a recent 8-core processor. The quickest Demucs model on a PC.";
+        case EngineFamily::demucs_high_quality: return "About 10 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones.";
+        default:                                return "About 3 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones.";
     }
 }
 

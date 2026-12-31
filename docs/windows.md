@@ -43,6 +43,8 @@ another system and run them on Windows, as was done for the first build.
   the logical cores, one window per 4 GB of memory, at most eight. On a Ryzen 7
   7800X3D that takes 0.63 times the recording's length and 14 GB; one window at a
   time takes 3 times its length and 2.3 GB. The result is the same, bit for bit.
+  Fast takes 0.41 times the length, Extended 0.63 and High quality 2.4, each with
+  14 to 16 GB at eight windows.
 - Stem Fission uses an NVIDIA card when the check during setup finds one that works,
   and the CPU otherwise. The app shows no GPU choice on Windows. The real
   setup took under two minutes. Without an NVIDIA card, Small needed 64 s for a 9 s clip.

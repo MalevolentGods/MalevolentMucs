@@ -85,7 +85,7 @@ Outcome separate(AppController& c, double cancel_after = -1) {
         t0 = std::chrono::steady_clock::now();
         c.cancel();
     }
-    while (seconds_since(t0) < 60) {
+    while (seconds_since(t0) < 600) { // High quality runs four networks
         { std::lock_guard<std::mutex> l(m); if (done) break; }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
