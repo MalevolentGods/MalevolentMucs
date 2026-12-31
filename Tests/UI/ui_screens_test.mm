@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -112,6 +113,8 @@ public:
         paths_.user_model_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
                               + "/Library/Application Support/Malevolent Mucs/models/balanced";
         paths_.model_root = (tmp_ / "none").string();
+        paths_.youtube_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
+                           + "/Library/Application Support/Malevolent Mucs/youtube"; // shown only; see plan()
         ctrl_->set_paths(paths_);
         ctrl_->setup_catalog();
         window_ = std::make_unique<MainWindow>(*ctrl_);
@@ -178,6 +181,76 @@ private:
         return find<ui::TextBlock>(content(), [&](ui::TextBlock& t) { return t.text().contains(ui::u8(part)); }) != nullptr;
     }
 
+    // ---- YouTube: a scripted yt-dlp in a private folder, no network ------------
+    void youtube_tool(const std::string& body) {
+        const fs::path dir = tmp_ / "youtube";
+        fs::create_directories(dir / "yt-dlp/1");
+        fs::create_directories(dir / "deno/1");
+        std::ofstream(dir / "installed.txt") << "yt-dlp=1\ndeno=1\ndeno_since=" << std::time(nullptr) << "\nchecked=" << std::time(nullptr) << "\n";
+        std::ofstream(dir / "deno/1/deno") << "x";
+        script(dir / "yt-dlp/1/yt-dlp", "");
+        std::ofstream(dir / "yt-dlp/1/yt-dlp") << "#!/bin/sh\n" << body;
+        paths_.youtube_dir = dir;
+        ctrl_->set_paths(paths_);
+    }
+    void type_link(const char* link) {
+        step([this, link] {
+            auto* e = find<juce::TextEditor>(content(), [](juce::TextEditor& t) { return t.getTitle() == "YouTube link"; });
+            EXPECT(e && e->isEnabled());
+            if (e) e->setText(link);
+        });
+        pause(3);
+    }
+    bool can_import() {
+        auto* b = find<juce::Button>(content(), [](juce::Button& x) { return x.getButtonText() == "Import"; });
+        return b && b->isEnabled();
+    }
+    void plan_youtube() {
+        const char* rights = "I have the rights to download and process this video";
+        type_link("https://example.com/watch?v=9N-I-tYHqDA");
+        step([this] { EXPECT(has_text("a link to one YouTube video") && !can_import()); });
+        shoot("Setup-youtube-bad-link");
+        type_link("https://youtu.be/9N-I-tYHqDA");
+        step([this] { EXPECT(!can_import()); });
+        click(rights);
+        step([this] { EXPECT(can_import()); });
+        type_link("https://youtu.be/9N-I-tYHqDB"); // an edit takes the confirmation back
+        step([this] { EXPECT(!can_import()); });
+        click(rights);
+        shoot("Setup-youtube-ready");
+        click("Import");
+        wait_screen(AppScreen::youtube_setup, "YouTube setup");
+        shoot("YouTubeSetup");
+        click("Not now");
+        step([this] {
+            EXPECT(content().screen() == AppScreen::setup && can_import());
+            youtube_tool("echo 'ERROR: [youtube] x: Private video. Sign in if you have been granted access to this video'\nexit 1\n");
+        });
+        click("Import");
+        wait("private video", [this] { return has_text("This video is private or needs a sign-in"); });
+        shoot("Setup-youtube-error");
+        step([this] { youtube_tool("echo 'MM-TITLE Ten hours of rain'\necho 'MM-SECONDS 36000'\nsleep 30\n"); });
+        click("Import");
+        wait("too long", [this] { return has_text("Ten hours of rain lasts 10:00:00"); });
+        shoot("Setup-youtube-too-long");
+        step([this] {
+            youtube_tool("echo 'MM-TITLE Mr. Muck, live at the swamp'\necho 'MM-SECONDS 222'\necho 'MM-BYTES 45 100'\n"
+                         "while [ ! -e '" + (tmp_ / "go").string() + "' ]; do sleep 0.1; done\n"
+                         "cp '" + (tmp_ / "rehearsal-take-3.wav").string() + "' audio.wav\n");
+        });
+        click("Import");
+        wait("download", [this] { return has_text("Downloading the audio, 45%"); });
+        shoot("Setup-youtube-downloading");
+        click("Cancel");
+        wait("cancelled", [this] { return !has_text("Downloading") && has_text("Drop a file here"); });
+        click("Import");
+        wait("download again", [this] { return has_text("Downloading the audio, 45%"); });
+        step([this] { std::ofstream(tmp_ / "go") << "x"; });
+        wait("import from YouTube", [this] { return has_text("Mr. Muck, live at the swamp") && has_text("3:42, stereo, 48 kHz"); });
+        step([this] { EXPECT(!can_import() && fs::is_empty(tmp_ / "scratch")); });
+        shoot("Setup-youtube-done");
+    }
+
     void plan() {
         // ---- no model
         wait_screen(AppScreen::first_run, "first run");
@@ -195,6 +268,8 @@ private:
         click("Check again");
         wait_screen(AppScreen::setup, "setup after the model was added");
         shoot("Setup-empty");
+
+        plan_youtube();
 
         // ---- import: an unusable file, then a good one
         step([this] { std::ofstream(tmp_ / "notes.wav") << "this is not audio"; content().import_file((tmp_ / "notes.wav").string()); });

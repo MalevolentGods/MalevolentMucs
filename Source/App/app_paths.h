@@ -15,6 +15,7 @@ struct AppPaths {
     std::filesystem::path cache_dir;    // host-owned decoded timeline cache
     std::filesystem::path scratch_dir;  // private working dir for one job
     std::filesystem::path export_dir;   // proposed export destination
+    std::filesystem::path youtube_dir;  // yt-dlp and Deno, once the user adds them
 };
 
 std::filesystem::path current_executable();

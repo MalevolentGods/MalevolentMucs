@@ -32,8 +32,13 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
     const char* worker = std::getenv("MM_WORKER_PATH");
     p.worker_path = worker && *worker ? std::string(worker) : (bin / "mm-worker").string();
 
-    const fs::path user_models =
-        home / "Library" / "Application Support" / "Malevolent Mucs" / "models" / "balanced";
+#if defined(_WIN32)
+    const fs::path user_data = home / "AppData" / "Local" / "Malevolent Mucs";
+#else
+    const fs::path user_data = home / "Library" / "Application Support" / "Malevolent Mucs";
+#endif
+    p.youtube_dir = user_data / "youtube";
+    const fs::path user_models = user_data / "models" / "balanced";
     p.user_model_dir = user_models;
     const char* model = std::getenv("MM_MODEL_ROOT");
     if (model && *model) {

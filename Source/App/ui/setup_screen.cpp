@@ -83,21 +83,28 @@ SetupScreen::SetupScreen()
     info_.set_justification(juce::Justification::horizontallyCentred);
     info_.set_max_lines(3);
     youtube_title_.set_text("Or a YouTube link");
-    youtube_note_.set_text(u8("YouTube import isn’t built yet. Open a copy from your Mac instead."));
     model_title_.set_text("Model");
     split_title_.set_text("Split into");
     bleed_note_.set_text("Parts are estimates, so some sound can bleed between them.");
     folder_label_.set_text("Save in");
 
-    // YouTube import does not exist yet (docs/youtube_retrieval_blocker.md).
-    youtube_link_.setTitle("YouTube link, not available yet");
+    youtube_link_.setTitle("YouTube link");
     youtube_link_.setFont(body_font(16));
     youtube_link_.setIndents(14, 0);
     youtube_link_.setJustification(juce::Justification::centredLeft);
     youtube_link_.setTextToShowWhenEmpty("Paste a link", col::mute.withAlpha(0.8f));
-    for (juce::Component* c : {static_cast<juce::Component*>(&youtube_link_), static_cast<juce::Component*>(&youtube_import_),
-                               static_cast<juce::Component*>(&youtube_rights_)})
-        c->setEnabled(false);
+    youtube_link_.setInputRestrictions(2048);
+    youtube_link_.onTextChange = [this] { // every video needs its own confirmation (FR-013)
+        rights_.on_link_edited();
+        refresh();
+    };
+    youtube_link_.onReturnKey = [this] { if (youtube_import_.isEnabled()) youtube_import_.triggerClick(); };
+    youtube_rights_.onClick = [this] {
+        rights_.on_link_edited();
+        if (youtube_rights_.getToggleState()) rights_.confirm(youtube_link_.getText().toStdString());
+        refresh();
+    };
+    youtube_import_.onClick = [this] { if (on_youtube && rights_.confirmed()) on_youtube(rights_); };
 
     choose_.onClick = [this] { if (auto& f = s_.importing.isEmpty() ? on_choose : on_cancel_import) f(); };
     back_.onClick = [this] { if (on_back) on_back(); };
@@ -117,6 +124,12 @@ SetupScreen::SetupScreen()
 SetupScreen::~SetupScreen() = default;
 
 void SetupScreen::set_state(const SetupState& s) { s_ = s; refresh(); }
+
+void SetupScreen::clear_youtube_link() {
+    youtube_link_.setText({}, juce::dontSendNotification);
+    rights_.on_link_edited();
+    refresh();
+}
 
 void SetupScreen::set_drag_over(bool over) {
     if (over == drag_over_) return;
@@ -141,7 +154,7 @@ void SetupScreen::refresh() {
         file_.set_text("Drop it in");
     } else if (busy) {
         file_.set_text(s_.importing);
-        info_.set_text(u8("Tasting it…"));
+        info_.set_text(s_.import_stage);
     } else {
         file_.set_text(loaded ? u8(r.source_name) : juce::String("Drop a file here"));
         if (s_.import_error.isNotEmpty()) {
@@ -156,6 +169,20 @@ void SetupScreen::refresh() {
     hint_.set_text(busy ? "" : loaded ? "Drop another here, or" : "or");
     choose_.setButtonText(busy ? "Cancel" : "Choose file");
     back_.setVisible(s_.has_result);
+
+    // ---- YouTube
+    const auto link = youtube_link_.getText().trim();
+    const bool video = !youtube_video_id(link.toStdString()).empty();
+    const bool usable = !busy && YouTubeTools::supported();
+    youtube_link_.setEnabled(usable);
+    youtube_rights_.setEnabled(usable && video);
+    youtube_rights_.setToggleState(rights_.confirmed(), juce::dontSendNotification);
+    youtube_import_.setEnabled(usable && rights_.confirmed());
+    youtube_note_.set_colour(link.isNotEmpty() && !video ? col::alert : col::mute);
+    youtube_note_.set_text(!YouTubeTools::supported() ? u8("YouTube import isn’t available on this system.")
+                           : link.isNotEmpty() && !video ? u8("That isn’t a link to one YouTube video.")
+                           : video && !rights_.confirmed() ? juce::String("Tick the box to import this video.")
+                                                          : juce::String("Works with public and unlisted videos. No sign-in."));
 
     // ---- model and parts
     juce::String shown;

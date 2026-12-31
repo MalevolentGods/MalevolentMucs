@@ -13,7 +13,7 @@
 
 namespace mm {
 
-enum class AppScreen { first_run, setup, separating, failed, stems, exported, closing };
+enum class AppScreen { first_run, youtube_setup, setup, separating, failed, stems, exported, closing };
 
 class MainContent final : public juce::Component,
                           public juce::FileDragAndDropTarget {
@@ -45,6 +45,7 @@ private:
     bool busy() const { return ctrl_.separating() || ctrl_.exporting(); }
     void refresh_setup();
     void choose_file();
+    void import_youtube();
     void imported(LocalImportResult& r);
     void begin_separation();
     void separation_ended(bool ok, const juce::String& message);
@@ -54,6 +55,7 @@ private:
     AppScreen screen_ = AppScreen::setup;
 
     ui::FirstRunScreen first_run_;
+    ui::YouTubeSetupScreen youtube_setup_;
     ui::SetupScreen setup_;
     ui::SeparatingScreen separating_;
     ui::FailedScreen failed_;
@@ -63,7 +65,10 @@ private:
 
     AppScreen before_closing_ = AppScreen::setup;
     bool stopping_ = false;
-    juce::String importing_, import_error_, notice_;
+    juce::String importing_, import_stage_, import_error_, notice_;
+    RightsConfirmation youtube_rights_;
+    bool from_youtube_ = false;       // the running or last import
+    bool over_limit_youtube_ = false; // retried when the limit is lifted
     juce::String over_limit_path_; // retried when the limit is lifted
     bool unlimited_ = false;
     std::string exported_folder_;

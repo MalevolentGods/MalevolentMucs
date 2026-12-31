@@ -21,6 +21,8 @@
 #include "Audio/mix_table.h"
 #include "Export/export_util.h"
 #include "Import/local_picker.h"
+#include "Import/rights_confirm.h"
+#include "Import/youtube_tools.h"
 #include "Jobs/duration_policy.h"
 #include "Jobs/separation.h"
 #include "Models/availability.h"
@@ -122,6 +124,14 @@ public:
     std::function<void(std::shared_ptr<LocalImportResult>)> on_imported;
     std::string accept_import(LocalImportResult&& res, bool unlimited);
 
+    // YouTube (FR-013). The first import downloads yt-dlp and Deno, so ask the
+    // user before starting one while youtube_ready() is false. Runs in the
+    // background like start_import and ends with on_imported.
+    bool youtube_ready() const { return YouTubeTools(paths_.youtube_dir).installed(); }
+    void start_youtube_import(const RightsConfirmation& rights, bool unlimited);
+    std::function<void(const ImportProgress&)> on_import_progress;
+    void set_http(HttpGet get) { http_ = std::move(get); } // for tests
+
     bool has_recording() const { return recording_ != nullptr; }
     void clear_recording();
     const ReviewModel& review() const { return review_; }
@@ -188,8 +198,11 @@ private:
     SeparationResult separate_recording(Job& job, StemResult& out);
     void report(const std::string& stage, std::uint64_t done, std::uint64_t total);
     std::string export_now(OutputKind kind, const std::string& destination);
+    LocalImportResult import_youtube(const std::string& video_id, bool unlimited, const std::filesystem::path& work);
+    void run_import(std::function<LocalImportResult()> import);
 
     AppPaths paths_;
+    HttpGet http_ = https_get;
     Catalog catalog_;
     Installation balanced_install_;
     bool setup_deferred_ = false;
@@ -203,7 +216,7 @@ private:
     std::atomic<bool> cancel_{false};
     std::atomic<JobOutcome> outcome_{JobOutcome::none};
     std::thread separation_thread_;
-    std::uint64_t job_seq_ = 0;
+    std::uint64_t job_seq_ = 0, youtube_seq_ = 0;
 
     mutable std::mutex state_mutex_; // result_, progress_, last_error_
     std::shared_ptr<const StemResult> result_;
