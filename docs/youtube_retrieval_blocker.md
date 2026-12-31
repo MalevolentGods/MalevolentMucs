@@ -1,5 +1,9 @@
 # YouTube direct media retrieval — validated blocker (T040/T041)
 
+> **Resolved 2026-12-31**: the maintainer approved yt-dlp, which now does the retrieval
+> (`contracts/acquisition.md`, Tools). The direct resolver described here was removed.
+> Kept as the record of why direct retrieval does not work.
+
 **Date**: 2026-12-30 · **Fixture**: creator-owned Public/Unlisted
 `https://youtu.be/9N-I-tYHqDA` ("Shire Folk", 211 s, 10 views)
 

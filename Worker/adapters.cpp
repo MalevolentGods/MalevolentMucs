@@ -35,7 +35,8 @@ bool engine_family_from_key(const std::string& model_key, EngineFamily& out) {
 }
 
 bool run_engine(const EngineRequest& req, const ProgressCb& progress,
-                StemMap& stems, FailureCode& reason) {
+                StemMap& stems, FailureCode& reason, ComputeDevice& used) {
+    used = ComputeDevice::cpu;
     // Mode must be advertised by the selected model (never invented).
     if (!mode_advertised(req.family, req.mode)) {
         reason = FailureCode::bad_request;
@@ -55,7 +56,7 @@ bool run_engine(const EngineRequest& req, const ProgressCb& progress,
     // Dispatch to the Balanced engine adapter (T016). The Stem Fission adapter
     // (T062) is added here once its vendored weights/adapter are available.
     if (req.family == EngineFamily::balanced)
-        return run_balanced(req, progress, stems, reason);
+        return run_balanced(req, progress, stems, reason, used);
 
     reason = FailureCode::model_invalid; // engine family not linked/available
     return false;

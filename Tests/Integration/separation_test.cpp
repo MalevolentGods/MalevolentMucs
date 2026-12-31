@@ -9,6 +9,7 @@
 // and process lifecycle regardless of engine availability.
 #include "Jobs/separation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,26 @@
 using namespace mm;
 
 namespace {
+// Energy of one returned stem.
+double energy(const std::filesystem::path& file) {
+    std::ifstream f(file, std::ios::binary);
+    double e = 0;
+    for (float v; f.read(reinterpret_cast<char*>(&v), sizeof v);) e += static_cast<double>(v) * v;
+    return e;
+}
+
+// Three seconds of a bass guitar-like line. Its sound must end up in "bass".
+std::vector<float> make_bass_line() {
+    std::vector<float> s;
+    for (int i = 0; i < 3 * 44100; ++i) {
+        const double t = (i % 22050) / 44100.0;
+        double v = 0;
+        for (int h = 1; h < 6; ++h) v += std::sin(2 * 3.14159265358979 * 55.0 * h * t) / h;
+        s.insert(s.end(), 2, static_cast<float>(0.3 * v * std::exp(-3 * t)));
+    }
+    return s;
+}
+
 std::vector<float> make_signal() {
     std::vector<float> s;
     for (int i = 0; i < 44100; ++i) {
@@ -86,6 +107,44 @@ int main() {
             // Safe-fail mode (no model): engine reports a failure, not a crash.
             CHECK(res.status == SeparationStatus::failed ||
                   res.status == SeparationStatus::launch_failed);
+        }
+    }
+
+    // ---- Each stem carries the sound its name says (real model only) --------
+    if (!root_opt.empty()) {
+        auto sig = make_bass_line();
+        std::filesystem::create_directories(wd / "bass", ec);
+        std::ofstream(wd / "bass" / "input.f32", std::ios::binary)
+            .write(reinterpret_cast<const char*>(sig.data()), static_cast<std::streamsize>(sig.size() * sizeof(float)));
+        SeparationRequest req;
+        req.worker_path = MM_WORKER_PATH;
+        req.work_dir = (wd / "bass").string();
+        req.model_root = root_opt;
+        req.job_id = "sepb";
+        req.input = "input.f32";
+        req.frames = sig.size() / 2; req.rate = 44100;
+        req.model_key = "balanced"; req.revision = "r1";
+        auto res = run_separation(req, nullptr, []() { return false; });
+        CHECK(res.status == SeparationStatus::complete);
+        const double bass = energy(wd / "bass" / "bass.f32");
+        for (const char* other : {"vocals.f32", "drums.f32", "other.f32"})
+            CHECK(bass > 4 * energy(wd / "bass" / other));
+
+        // The GPU path returns the same stems as the CPU, or says it fell back.
+        std::filesystem::create_directories(wd / "gpu", ec);
+        std::filesystem::copy_file(wd / "bass" / "input.f32", wd / "gpu" / "input.f32", ec);
+        req.work_dir = (wd / "gpu").string();
+        req.device = ComputeDevice::gpu;
+        CHECK(res.device == ComputeDevice::cpu);
+        res = run_separation(req, nullptr, []() { return false; });
+        CHECK(res.status == SeparationStatus::complete && res.device.has_value());
+        std::printf("GPU request ran on the %s\n", compute_device_str(*res.device));
+        for (const char* name : {"vocals.f32", "drums.f32", "bass.f32", "other.f32"}) {
+            std::ifstream a(wd / "bass" / name, std::ios::binary), b(wd / "gpu" / name, std::ios::binary);
+            float worst = 0, x = 0, y = 0;
+            while (a.read(reinterpret_cast<char*>(&x), 4) && b.read(reinterpret_cast<char*>(&y), 4))
+                worst = std::max(worst, std::abs(x - y));
+            CHECK(worst < 1e-4f); // -80 dBFS
         }
     }
 

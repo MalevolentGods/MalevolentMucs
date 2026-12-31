@@ -18,7 +18,7 @@ namespace mm {
 // Runs Balanced separation on a headerless LE interleaved stereo float32 file.
 //   out maps ordered label -> basename created in req.output_dir.
 bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
-                  StemMap& out, FailureCode& reason);
+                  StemMap& out, FailureCode& reason, ComputeDevice& used);
 
 } // namespace mm
 

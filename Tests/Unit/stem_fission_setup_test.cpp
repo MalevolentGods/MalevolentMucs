@@ -171,6 +171,10 @@ int main() {
     CHECK(res.ok && setup.runtime_installed() && setup.installed(small) && !setup.installed(large));
     CHECK((steps == std::vector<SetupStep>{SetupStep::python, SetupStep::packages, SetupStep::model, SetupStep::check}));
     CHECK(last_total == small.total_bytes);
+    put(setup.model_dir(small) / "device.txt", "mps");
+    CHECK(setup.gpu_works(small));
+    put(setup.model_dir(small) / "device.txt", "cpu");
+    CHECK(!setup.gpu_works(small));
     CHECK(!fs::exists(root / "cache") && !fs::exists(root / "tools"));
 
     // ---- the second model reuses the runtime ------------------------------------

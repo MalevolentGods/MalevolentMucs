@@ -109,6 +109,21 @@ class WorkerTest(unittest.TestCase):
         rest = four["drums"] + four["bass"] + four["other"]
         self.assertTrue(torch.allclose(self.stem("accompaniment.f32"), rest, atol=1e-5))
 
+    def test_device(self):
+        def device(found, **changes):
+            (self.root / "device.txt").write_text(found)
+            events, _ = self.events(self.start(frames=500, **changes))
+            self.assertEqual(events[-1]["type"], "complete", events)
+            return events[-1]["device"]
+        try:
+            self.assertEqual(device("broken"), "cpu")  # the CPU was asked for: the GPU stays unused
+            self.assertEqual(device("cpu", device="gpu"), "cpu")
+            self.assertEqual(device("broken", device="gpu"), "cpu")  # a GPU that fails
+            if torch.backends.mps.is_available():
+                self.assertEqual(device("mps", device="gpu"), "gpu")
+        finally:
+            (self.root / "device.txt").write_text("cpu")
+
     def test_short_recording(self):
         events, _ = self.events(self.start(frames=500))
         self.assertEqual(events[-1]["type"], "complete", events)
@@ -132,7 +147,7 @@ class WorkerTest(unittest.TestCase):
     def test_failures(self):
         empty = self.work / "empty"
         empty.mkdir()
-        for changes, code in (({"mode": 6}, "BAD_REQUEST"), ({"shiftFrames": "5"}, "BAD_REQUEST"),
+        for changes, code in (({"mode": 6}, "BAD_REQUEST"), ({"device": "tpu"}, "BAD_REQUEST"), ({"shiftFrames": "5"}, "BAD_REQUEST"),
                               ({"model": "balanced"}, "BAD_REQUEST"), ({"input": "../x"}, "BAD_REQUEST"),
                               ({"root": empty}, "MODEL_INVALID"), ({"frames": 9, "input": "missing"}, "IO_ERROR")):
             events, status = self.events(self.start(**changes))

@@ -45,7 +45,8 @@ set(MM_APP_UI_LIBS
     juce::juce_audio_basics
     juce::juce_audio_devices
     juce::juce_gui_basics
-    "-framework AppKit")
+    "-framework AppKit"
+    "-framework Metal")
 set(MM_APP_UI_LIBS "${MM_APP_UI_LIBS}" PARENT_SCOPE)
 
 target_sources(mm_app PRIVATE main.cpp ${MM_APP_UI_SOURCES})

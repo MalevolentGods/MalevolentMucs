@@ -52,6 +52,17 @@ private:
     PillButton download_, check_, later_;
 };
 
+// Asks before the first YouTube import downloads yt-dlp and Deno.
+class YouTubeSetupScreen final : public PanelScreen {
+public:
+    explicit YouTubeSetupScreen(const juce::String& folder);
+    std::function<void()> on_accept, on_later;
+
+private:
+    TextBlock what_, size_, updates_, folder_;
+    PillButton accept_, later_;
+};
+
 class SeparatingScreen final : public PanelScreen {
 public:
     SeparatingScreen();

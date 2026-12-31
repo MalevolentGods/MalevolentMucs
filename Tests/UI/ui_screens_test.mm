@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
@@ -114,9 +115,14 @@ public:
                               + "/Library/Application Support/Malevolent Mucs/models/balanced";
         paths_.model_root = (tmp_ / "none").string();
         paths_.stem_fission_dir = tmp_ / "stem-fission";
+        paths_.youtube_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
+                           + "/Library/Application Support/Malevolent Mucs/youtube"; // shown only; replaced below
         ctrl_->set_paths(paths_);
         ctrl_->setup_catalog();
         window_ = std::make_unique<MainWindow>(*ctrl_);
+        // The screens above show the real folder. Import must never use the tools in it.
+        paths_.youtube_dir = tmp_ / "no-tools";
+        ctrl_->set_paths(paths_);
         content().on_quit = [this] { quit_asked_ = true; };
         [native(*window_) setAlphaValue:0.0]; // do not disturb the desktop
         window_->setVisible(true);
@@ -180,6 +186,76 @@ private:
         return find<ui::TextBlock>(content(), [&](ui::TextBlock& t) { return t.text().contains(ui::u8(part)); }) != nullptr;
     }
 
+    // ---- YouTube: a scripted yt-dlp in a private folder, no network ------------
+    void youtube_tool(const std::string& body) {
+        const fs::path dir = tmp_ / "youtube";
+        fs::create_directories(dir / "yt-dlp/1");
+        fs::create_directories(dir / "deno/1");
+        std::ofstream(dir / "installed.txt") << "yt-dlp=1\ndeno=1\ndeno_since=" << std::time(nullptr) << "\nchecked=" << std::time(nullptr) << "\n";
+        std::ofstream(dir / "deno/1/deno") << "x";
+        script(dir / "yt-dlp/1/yt-dlp", "");
+        std::ofstream(dir / "yt-dlp/1/yt-dlp") << "#!/bin/sh\n" << body;
+        paths_.youtube_dir = dir;
+        ctrl_->set_paths(paths_);
+    }
+    void type_link(const char* link) {
+        step([this, link] {
+            auto* e = find<juce::TextEditor>(content(), [](juce::TextEditor& t) { return t.getTitle() == "YouTube link"; });
+            EXPECT(e && e->isEnabled());
+            if (e) e->setText(link);
+        });
+        pause(3);
+    }
+    bool can_import() {
+        auto* b = find<juce::Button>(content(), [](juce::Button& x) { return x.getButtonText() == "Import"; });
+        return b && b->isEnabled();
+    }
+    void plan_youtube() {
+        const char* rights = "I have the rights to download and process this video";
+        type_link("https://example.com/watch?v=9N-I-tYHqDA");
+        step([this] { EXPECT(has_text("a link to one YouTube video") && !can_import()); });
+        shoot("Setup-youtube-bad-link");
+        type_link("https://youtu.be/9N-I-tYHqDA");
+        step([this] { EXPECT(!can_import()); });
+        click(rights);
+        step([this] { EXPECT(can_import()); });
+        type_link("https://youtu.be/9N-I-tYHqDB"); // an edit takes the confirmation back
+        step([this] { EXPECT(!can_import()); });
+        click(rights);
+        shoot("Setup-youtube-ready");
+        click("Import");
+        wait_screen(AppScreen::youtube_setup, "YouTube setup");
+        shoot("YouTubeSetup");
+        click("Not now");
+        step([this] {
+            EXPECT(content().screen() == AppScreen::setup && can_import());
+            youtube_tool("echo 'ERROR: [youtube] x: Private video. Sign in if you have been granted access to this video'\nexit 1\n");
+        });
+        click("Import");
+        wait("private video", [this] { return has_text("This video is private or needs a sign-in"); });
+        shoot("Setup-youtube-error");
+        step([this] { youtube_tool("echo 'MM-TITLE Ten hours of rain'\necho 'MM-SECONDS 36000'\nsleep 30\n"); });
+        click("Import");
+        wait("too long", [this] { return has_text("Ten hours of rain lasts 10:00:00"); });
+        shoot("Setup-youtube-too-long");
+        step([this] {
+            youtube_tool("echo 'MM-TITLE Mr. Muck, live at the swamp'\necho 'MM-SECONDS 222'\necho 'MM-BYTES 45 100'\n"
+                         "while [ ! -e '" + (tmp_ / "go").string() + "' ]; do sleep 0.1; done\n"
+                         "cp '" + (tmp_ / "rehearsal-take-3.wav").string() + "' audio.wav\n");
+        });
+        click("Import");
+        wait("download", [this] { return has_text("Downloading the audio, 45%"); });
+        shoot("Setup-youtube-downloading");
+        click("Cancel");
+        wait("cancelled", [this] { return !has_text("Downloading") && has_text("Drop a file here"); });
+        click("Import");
+        wait("download again", [this] { return has_text("Downloading the audio, 45%"); });
+        step([this] { std::ofstream(tmp_ / "go") << "x"; });
+        wait("import from YouTube", [this] { return has_text("Mr. Muck, live at the swamp") && has_text("3:42, stereo, 48 kHz"); });
+        step([this] { EXPECT(!can_import() && fs::is_empty(tmp_ / "scratch")); });
+        shoot("Setup-youtube-done");
+    }
+
     void plan() {
         // ---- no model
         wait_screen(AppScreen::first_run, "first run");
@@ -198,6 +274,8 @@ private:
         wait_screen(AppScreen::setup, "setup after the model was added");
         shoot("Setup-empty");
 
+        plan_youtube();
+
         // ---- import: an unusable file, then a good one
         step([this] { std::ofstream(tmp_ / "notes.wav") << "this is not audio"; content().import_file((tmp_ / "notes.wav").string()); });
         wait("import error", [this] { return has_text("notes.wav: "); });
@@ -211,6 +289,12 @@ private:
         step([this] {
             EXPECT(has_text("Set up Stem Fission Small") && has_text("macOS 14 or newer") && has_text("Hugging Face") && has_text("4-minute song"));
             EXPECT(!fs::exists(paths_.stem_fission_dir) && !ctrl_->setting_up());
+            for (const char* behind : {"Run on: CPU", "Split into: 2 parts", "Choose file", "Separate into 4 parts"}) {
+                auto* b = find<juce::Button>(content(), [&](juce::Button& x) { return x.getButtonText() == behind || x.getTitle() == behind; });
+                EXPECT(b && !b->isEnabled()); // nothing behind the popup can be used
+            }
+            auto* link = find<juce::TextEditor>(content(), [](juce::TextEditor& t) { return t.getTitle() == "YouTube link"; });
+            EXPECT(link && !link->isEnabled());
             auto s = StemFissionSources::for_host(HostOs::macos);
             s.uv_url = "file:///missing/uv.tar.gz";
             ctrl_->set_setup_sources(s);
@@ -229,6 +313,11 @@ private:
         click("Split into: 2 parts");
         step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
         click("Split into: 4 parts");
+        step([this] { EXPECT(ctrl_->device() == ComputeDevice::gpu); }); // the default where there is one
+        click("Run on: CPU");
+        step([this] { EXPECT(ctrl_->device() == ComputeDevice::cpu); });
+        shoot("Setup-cpu");
+        click("Run on: GPU");
 
         // ---- a job that crashes at 46%
         step([this] { worker("crash.sh", progress(46) + "sleep 1\nkill -SEGV $$\n"); });
@@ -243,10 +332,11 @@ private:
             worker("good.sh", progress(46) + "sleep 1\nfor s in vocals drums bass other; do cp '" + tmp_.string() + "/'$s.f32 \"$work/\"; done\n"
                 "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
                 "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
-                "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"}}'\n");
+                "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"},\"device\":\"cpu\"}'\n");
         });
         click("Try again");
         wait_screen(AppScreen::stems, "stems");
+        step([this] { EXPECT(has_text("on the CPU, because the GPU failed")); });
         shoot("Stems-initial");
         click("Mute Vocals");
         step([this] {

@@ -212,6 +212,10 @@ bool StemFissionSetup::installed(const ModelEntry& m) const {
                        [&](const CatalogFile& f) { return size_of(dir / f.name) == f.bytes; });
 }
 
+bool StemFissionSetup::gpu_works(const ModelEntry& m) const {
+    return read_text(model_dir(m) / "device.txt") != "cpu";
+}
+
 // ---- requirements --------------------------------------------------------------
 
 SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const {
@@ -304,7 +308,7 @@ struct StemFissionSetup::Run {
         return false;
     }
 
-    ProcessResult run(std::vector<std::string> argv, std::map<std::string, std::string> env,
+    ProgramResult run(std::vector<std::string> argv, std::map<std::string, std::string> env,
                       const std::function<void()>& tick = {}) {
         ProcessSpec spec;
         spec.argv = std::move(argv);
@@ -315,7 +319,7 @@ struct StemFissionSetup::Run {
         return run_process(spec, [&] { if (tick) tick(); return keep_going(); });
     }
 
-    ProcessResult uv(std::vector<std::string> args, const std::function<void()>& tick = {}) {
+    ProgramResult uv(std::vector<std::string> args, const std::function<void()>& tick = {}) {
         args.insert(args.begin(), path_utf8(setup.root_ / "tools" / kUvName));
         return run(std::move(args), {{"UV_CACHE_DIR", path_utf8(setup.root_ / "cache")},
                                      {"UV_PYTHON_INSTALL_DIR", path_utf8(setup.root_ / "python")},

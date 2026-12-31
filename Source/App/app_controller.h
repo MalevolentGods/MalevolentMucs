@@ -21,6 +21,8 @@
 #include "Audio/mix_table.h"
 #include "Export/export_util.h"
 #include "Import/local_picker.h"
+#include "Import/rights_confirm.h"
+#include "Import/youtube_tools.h"
 #include "Jobs/duration_policy.h"
 #include "Jobs/separation.h"
 #include "Models/availability.h"
@@ -65,6 +67,8 @@ struct StemResult {
     FrameCount frames = 0;
     FrameRate rate = 0;
     std::string model_name;
+    ComputeDevice requested_device = ComputeDevice::cpu;
+    std::optional<ComputeDevice> device;    // used by the engine, if it said so
     StemSet set;                            // ordered label -> file in dir
     std::filesystem::path dir;
     std::filesystem::path original;         // the recording as stereo f32
@@ -143,6 +147,14 @@ public:
     std::function<void(std::shared_ptr<LocalImportResult>)> on_imported;
     std::string accept_import(LocalImportResult&& res, bool unlimited);
 
+    // YouTube (FR-013). The first import downloads yt-dlp and Deno, so ask the
+    // user before starting one while youtube_ready() is false. Runs in the
+    // background like start_import and ends with on_imported.
+    bool youtube_ready() const { return YouTubeTools(paths_.youtube_dir).installed(); }
+    void start_youtube_import(const RightsConfirmation& rights, bool unlimited);
+    std::function<void(const ImportProgress&)> on_import_progress;
+    void set_http(HttpGet get) { http_ = std::move(get); } // for tests
+
     bool has_recording() const { return recording_ != nullptr; }
     void clear_recording();
     const ReviewModel& review() const { return review_; }
@@ -150,6 +162,12 @@ public:
     void set_unlimited(bool u) { review_.unlimited = u; }
     // 4: vocals, drums, bass, other. 2: vocals and everything else combined.
     void set_mode(int parts);
+    // GPU or CPU for the next separation. The stems match either way.
+    void set_device(ComputeDevice d) { device_ = d; }
+    ComputeDevice device() const { return device_; }
+    // Where the chosen model will run: the CPU too when setup found that this
+    // computer's GPU cannot run it.
+    ComputeDevice job_device() const;
 
     // ---- separation ----------------------------------------------------------
     void start_separation();
@@ -213,8 +231,11 @@ private:
     SeparationResult separate_recording(Job& job, StemResult& out);
     void report(const std::string& stage, std::uint64_t done, std::uint64_t total);
     std::string export_now(OutputKind kind, const std::string& destination);
+    LocalImportResult import_youtube(const std::string& video_id, bool unlimited, const std::filesystem::path& work);
+    void run_import(std::function<LocalImportResult()> import);
 
     AppPaths paths_;
+    HttpGet http_ = https_get;
     Catalog catalog_;
     Installation balanced_install_;
     bool setup_deferred_ = false;
@@ -227,6 +248,7 @@ private:
     SetupProgress setup_progress_; // guarded by state_mutex_
 
     ReviewModel review_;
+    ComputeDevice device_ = ComputeDevice::cpu;
     std::shared_ptr<const Recording> recording_;
     std::atomic<bool> cancel_import_{false};
     std::thread import_thread_;
@@ -235,7 +257,7 @@ private:
     std::atomic<bool> cancel_{false};
     std::atomic<JobOutcome> outcome_{JobOutcome::none};
     std::thread separation_thread_;
-    std::uint64_t job_seq_ = 0;
+    std::uint64_t job_seq_ = 0, youtube_seq_ = 0;
 
     mutable std::mutex state_mutex_; // result_, progress_, last_error_
     std::shared_ptr<const StemResult> result_;

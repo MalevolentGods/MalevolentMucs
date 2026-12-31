@@ -90,6 +90,7 @@ public:
     SetupPlan plan(const ModelEntry& model, const HostSystem& host) const;
     bool installed(const ModelEntry& model) const;
     bool runtime_installed() const;
+    bool gpu_works(const ModelEntry& model) const; // as found by the check during setup
 
     // Blocks. Safe to repeat: finished parts are kept, and downloads continue
     // where they stopped.

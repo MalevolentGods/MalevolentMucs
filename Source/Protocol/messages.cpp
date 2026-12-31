@@ -84,6 +84,8 @@ std::string serialize_progress(const ProgressEvent& e) {
     return s;
 }
 
+const char* compute_device_str(ComputeDevice d) { return d == ComputeDevice::gpu ? "gpu" : "cpu"; }
+
 std::string serialize_complete(const CompleteEvent& e) {
     std::string s = "{\"v\":";
     write_u64(s, static_cast<std::uint64_t>(e.v));
@@ -102,7 +104,12 @@ std::string serialize_complete(const CompleteEvent& e) {
         s += ':';
         write_string(s, e.stems.labels[i].second);
     }
-    s += "}}\n";
+    s += '}';
+    if (e.device) {
+        s += ",\"device\":";
+        write_string(s, compute_device_str(*e.device));
+    }
+    s += "}\n";
     return s;
 }
 
@@ -299,7 +306,7 @@ ParsedStart parse_start_request(const std::string& line) {
     p.skip_ws();
     if (p.i != copy.size()) throw std::invalid_argument("trailing garbage");
 
-    std::string job, input, model, revision, type;
+    std::string job, input, model, revision, type, device="cpu";
     std::uint64_t frames=0, rate=0, shift=0;
     int mode=4, threads=1, v=-1;
     for (auto& kv : obj) {
@@ -310,6 +317,7 @@ ParsedStart parse_start_request(const std::string& line) {
             else if (key=="input") input=val.s;
             else if (key=="model") model=val.s;
             else if (key=="revision") revision=val.s;
+            else if (key=="device") device=val.s;
             else if (key=="frames") frames=parse_decimal_u64(val.s,"frames");
             else if (key=="rate") rate=parse_decimal_u64(val.s,"rate");
             else if (key=="mode") mode=(int)parse_decimal_u64(val.s,"mode");
@@ -332,6 +340,7 @@ ParsedStart parse_start_request(const std::string& line) {
         throw std::invalid_argument("path delimiters not allowed in input");
     static const std::vector<std::string> kApproved = {
         "balanced", "stem-fission-v1-small", "stem-fission-v1-large"};
+    if (device != "cpu" && device != "gpu") throw std::invalid_argument("unknown device");
     bool approved=false;
     for (const auto& k : kApproved) if (model==k){ approved=true; break; }
     if (!approved) throw std::invalid_argument("unapproved model key");
@@ -339,6 +348,7 @@ ParsedStart parse_start_request(const std::string& line) {
     ParsedStart r;
     r.job.id=job; r.input=input; r.frames=frames; r.rate=rate;
     r.model=model; r.revision=revision; r.mode=mode; r.threads=threads; r.shift_frames=shift;
+    r.device=device=="gpu" ? ComputeDevice::gpu : ComputeDevice::cpu;
     return r;
 }
 
@@ -351,7 +361,7 @@ WorkerEvent parse_worker_event(const std::string& line) {
     p.skip_ws();
     if (p.i != copy.size()) throw std::invalid_argument("trailing garbage");
 
-    std::string type, job, stage, code;
+    std::string type, job, stage, code, device;
     std::uint64_t done=0,total=0,frames=0,rate=0;
     int channels=-1;
     std::vector<std::pair<std::string,std::string>> stems;
@@ -364,6 +374,7 @@ WorkerEvent parse_worker_event(const std::string& line) {
             else if (key=="job") job=val.s;
             else if (key=="stage") stage=val.s;
             else if (key=="code") code=val.s;
+            else if (key=="device") device=val.s;
         } else if (val.tag==JsonParser::Node::Tag::num) {
             if (key=="done") done=val.n;
             else if (key=="total") total=val.n;
@@ -401,8 +412,10 @@ WorkerEvent parse_worker_event(const std::string& line) {
     }
     if (type=="complete"){
         ev.kind=WorkerEvent::Kind::complete;
-        CompleteEvent c{kProtocolVersion,"complete",{job},frames,rate,channels>0?channels:2,{}};
+        CompleteEvent c{kProtocolVersion,"complete",{job},frames,rate,channels>0?channels:2,{},{}};
         c.stems.labels=stems;
+        if (device=="gpu") c.device=ComputeDevice::gpu;
+        else if (device=="cpu") c.device=ComputeDevice::cpu;
         ev.complete=c;
         return ev;
     }

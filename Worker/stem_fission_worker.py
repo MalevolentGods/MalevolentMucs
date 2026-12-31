@@ -103,7 +103,17 @@ def self_test(key, root):
     print(json.dumps({"device": chosen}))
 
 
-def separate(request, work, root, cancelled, progress):
+def pick_device(request, root):
+    """The CPU when the user chose it, else what the self-test found."""
+    if request.get("device", "cpu") == "cpu":
+        return "cpu"
+    try:
+        return (root / "device.txt").read_text().strip()
+    except OSError:
+        return next(candidate_devices())
+
+
+def separate(request, work, root, device, cancelled, progress):
     import torch
 
     frames = int(request["frames"])
@@ -112,10 +122,6 @@ def separate(request, work, root, cancelled, progress):
         raise Failure("INPUT_INVALID", "the audio does not match the request")
     waveform = audio.view(-1, 2).T.contiguous()
 
-    try:
-        device = (root / "device.txt").read_text().strip()
-    except OSError:
-        device = next(candidate_devices())
     if device == "cpu":
         torch.set_num_threads(max(1, int(request["threads"])))
     separator = load(request["model"], root, device)
@@ -177,6 +183,7 @@ def check_request(request):
         and request.get("type") == "start"
         and request.get("model") in VARIANTS
         and request.get("mode") in (2, 4)
+        and request.get("device", "cpu") in ("cpu", "gpu")
         and int(request.get("rate", 0)) == RATE
         and int(request.get("shiftFrames", 0)) == 0
         and int(request.get("frames", 0)) > 0
@@ -224,10 +231,20 @@ def serve(work, root):
             raise Failure("BAD_REQUEST", str(error)) from error
         emit("accepted")
         progress("load", 0, 1)
-        files = separate(request, work, root, cancelled, progress)
+        device = pick_device(request, root)
+        try:
+            files = separate(request, work, root, device, cancelled, progress)
+        except RuntimeError as error:
+            # The CPU needs even more memory, so it cannot help when that ran out.
+            if device == "cpu" or cancelled.is_set() or is_out_of_memory(error):
+                raise
+            print(f"{device}: {error}; continuing on the CPU", file=sys.stderr)
+            device = "cpu"
+            files = separate(request, work, root, device, cancelled, progress)
         if cancelled.is_set():
             raise Cancelled
-        emit("complete", frames=int(request["frames"]), rate=RATE, channels=2, stems=files)
+        emit("complete", frames=int(request["frames"]), rate=RATE, channels=2, stems=files,
+             device="cpu" if device == "cpu" else "gpu")
         return 0
     except Cancelled:
         emit("cancelled")

@@ -84,8 +84,8 @@ std::wstring environment(const ProcessSpec& spec) {
 
 #if defined(_WIN32)
 
-ProcessResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going) {
-    ProcessResult r;
+ProgramResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going) {
+    ProgramResult r;
     SECURITY_ATTRIBUTES inherit{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     HANDLE log = ::CreateFileW(spec.log.wstring().c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -133,8 +133,8 @@ ProcessResult run_process(const ProcessSpec& spec, const std::function<bool()>& 
 
 #else
 
-ProcessResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going) {
-    ProcessResult r;
+ProgramResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going) {
+    ProgramResult r;
     // Everything the child needs is prepared here: after fork, only
     // async-signal-safe calls are allowed.
     std::vector<std::string> env;

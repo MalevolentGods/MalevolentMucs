@@ -17,7 +17,7 @@ struct ProcessSpec {
     std::filesystem::path log;               // receives stdout and stderr
 };
 
-struct ProcessResult {
+struct ProgramResult {
     bool started = false;
     bool stopped = false; // keep_going returned false
     int exit_code = -1;
@@ -26,7 +26,7 @@ struct ProcessResult {
 
 // Blocks until the program ends. keep_going is polled a few times a second; when
 // it returns false, the program and everything it started are killed.
-ProcessResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going);
+ProgramResult run_process(const ProcessSpec& spec, const std::function<bool()>& keep_going);
 
 std::string path_utf8(const std::filesystem::path& p);
 std::filesystem::path utf8_path(const std::string& s);

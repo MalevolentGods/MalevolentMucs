@@ -1,5 +1,6 @@
 // mac_support.mm - the few AppKit calls JUCE does not offer.
 #import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
 
 #include "App/ui/mac_support.h"
 
@@ -12,6 +13,18 @@ static NSWindow* native_window(juce::Component& c) {
 
 bool reduce_motion() {
     return [[NSWorkspace sharedWorkspace] accessibilityDisplayShouldReduceMotion];
+}
+
+bool gpu_supported() {
+    static const bool ok = [] {
+        id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+        const bool yes = d != nil && [d supportsFamily:MTLGPUFamilyApple7];
+#if ! __has_feature(objc_arc)
+        [d release];
+#endif
+        return yes;
+    }();
+    return ok;
 }
 
 void style_title_bar(juce::Component& window) {

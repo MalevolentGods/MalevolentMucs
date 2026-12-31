@@ -8,6 +8,8 @@ namespace mm::ui {
 
 // The "Reduce motion" accessibility setting.
 bool reduce_motion();
+// Whether separation can run on this Mac's GPU (Apple silicon).
+bool gpu_supported();
 // Paints the native title bar in the app's colours.
 void style_title_bar(juce::Component& window);
 
