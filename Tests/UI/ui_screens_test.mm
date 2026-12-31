@@ -114,10 +114,13 @@ public:
                               + "/Library/Application Support/Malevolent Mucs/models/balanced";
         paths_.model_root = (tmp_ / "none").string();
         paths_.youtube_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
-                           + "/Library/Application Support/Malevolent Mucs/youtube"; // shown only; see plan()
+                           + "/Library/Application Support/Malevolent Mucs/youtube"; // shown only; replaced below
         ctrl_->set_paths(paths_);
         ctrl_->setup_catalog();
         window_ = std::make_unique<MainWindow>(*ctrl_);
+        // The screens above show the real folder. Import must never use the tools in it.
+        paths_.youtube_dir = tmp_ / "no-tools";
+        ctrl_->set_paths(paths_);
         content().on_quit = [this] { quit_asked_ = true; };
         [native(*window_) setAlphaValue:0.0]; // do not disturb the desktop
         window_->setVisible(true);
