@@ -110,6 +110,7 @@ int main() {
     s.uv_sha256 = sha256_of_file(tmp / "server" / archive).sha256;
     s.uv_bytes = fs::file_size(tmp / "server" / archive);
     s.python_version = "3.12";
+    s.package_url = "https://example.invalid/stem-fission.zip";
     gpu.set_sources(s);
 
     put(tmp / "no-card", "");
@@ -119,7 +120,12 @@ int main() {
 
     res = gpu.install(pc({kXtx}), {}, {});
     if (!res.ok) std::fprintf(stderr, "%s\n%s\n", res.message.c_str(), res.details.c_str());
-    CHECK(res.ok && gpu.installed(pc({kXtx})));
+    CHECK(res.ok && gpu.installed(pc({kXtx})) && gpu.runs_stem_fission(pc({kXtx})));
+    // Set up before Stem Fission could use the card: only its package is missing.
+    fs::remove(gpu.root(GpuVendor::amd) / "graphics-stem-fission");
+    CHECK(gpu.installed(pc({kXtx})) && !gpu.runs_stem_fission(pc({kXtx})));
+    CHECK(gpu.plan(pc({kXtx})).download_bytes < 100000000ULL);
+    CHECK(gpu.install(pc({kXtx}), {}, {}).ok && gpu.runs_stem_fission(pc({kXtx})));
     // AMD has its own folder; another card would not use it.
     CHECK(gpu.root(GpuVendor::amd) != sf && !gpu.installed(pc({kRtx})));
     CHECK(get(tmp / "calls").find("demucs_gpu_amd_requirements.txt") != std::string::npos);

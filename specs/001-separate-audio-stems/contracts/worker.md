@@ -41,6 +41,8 @@ On Windows the built-in engine has no GPU path. With GPU support installed, a `"
 request for a Demucs model goes to `demucs_gpu_worker.py`, which speaks this protocol
 and has no CPU path of its own. When it ends any other way than `complete` or a
 cancel, a crash included, the host sends the job to `mm-worker` with `"cpu"`.
+Stem Fission on an AMD card goes the same way: `stem_fission_worker.py --device cuda`
+first, then the ordinary Stem Fission worker on the CPU.
 
 ### Stem Fission dispatch
 

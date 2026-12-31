@@ -253,13 +253,18 @@ HostSystem AppController::gpu_host() const {
 }
 
 bool AppController::gpu_support_offered() const {
-    if (!find_demucs_model(review_.model_key)) return false;
     const auto h = gpu_host();
+    // Stem Fission needs it on AMD only, and finds other cards by itself.
+    if (!find_demucs_model(review_.model_key)) return h.os == HostOs::windows && choose_gpu(h).ok
+                                                   && choose_gpu(h).vendor == GpuVendor::amd;
     return h.os == HostOs::windows
         && std::any_of(h.gpus.begin(), h.gpus.end(), [](const GpuCard& c) { return c.vendor != GpuVendor::other; });
 }
 
-bool AppController::gpu_support_installed() const { return gpu_.installed(gpu_host()); }
+bool AppController::gpu_support_installed() const {
+    const auto h = gpu_host();
+    return find_demucs_model(review_.model_key) ? gpu_.installed(h) : gpu_.runs_stem_fission(h);
+}
 
 std::string AppController::model_name(const std::string& id) {
     if (id == kGpuSupportId) return "GPU support";
@@ -535,6 +540,8 @@ int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores) {
 }
 
 ComputeDevice AppController::job_device() const {
+    if (!find_demucs_model(review_.model_key) && gpu_support_offered())
+        return device_ == ComputeDevice::gpu && gpu_support_installed() ? ComputeDevice::gpu : ComputeDevice::cpu;
     // On Windows the built-in engine has no GPU path: that takes GPU support.
     if (find_demucs_model(review_.model_key) && gpu_host().os == HostOs::windows)
         return device_ == ComputeDevice::gpu && gpu_support_installed() ? ComputeDevice::gpu : ComputeDevice::cpu;
@@ -591,6 +598,12 @@ void AppController::start_separation() {
             req.worker_path = path_utf8(setup_.python());
             req.worker_args = {"-I", path_utf8(setup_.worker_script())};
             req.model_root = path_utf8(setup_.model_dir(*e));
+            if (req.device == ComputeDevice::gpu && gpu_support_offered()) { // an AMD card
+                job.fallback = req;
+                job.fallback->device = ComputeDevice::cpu;
+                req.worker_path = path_utf8(gpu_.python(GpuVendor::amd));
+                req.worker_args.insert(req.worker_args.end(), {"--device", "cuda"});
+            }
         }
     }
 

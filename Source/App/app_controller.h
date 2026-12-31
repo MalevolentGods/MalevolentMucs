@@ -128,6 +128,7 @@ public:
     static constexpr const char* kGpuSupportId = "gpu-support";
     // The chosen model can use a graphics card here once GPU support is set up.
     bool gpu_support_offered() const;
+    // Set up, and able to run the chosen model.
     bool gpu_support_installed() const;
     void set_gpu_host(HostSystem h) { gpu_host_ = std::move(h); }         // for tests
     void set_gpu_sources(StemFissionSources s) { gpu_.set_sources(std::move(s)); } // for tests

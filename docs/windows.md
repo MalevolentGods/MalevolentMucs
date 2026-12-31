@@ -49,11 +49,11 @@ another system and run them on Windows, as was done for the first build.
   and the CPU otherwise. The real
   setup took under two minutes. Without an NVIDIA card, Small needed 64 s for a 9 s clip.
 
-## GPU support for the Demucs models
+## GPU support
 
 The built-in engine has no GPU path on Windows. Choosing GPU under "Run on" offers to
 get a private PyTorch, and nothing is installed before the user agrees
-(`Source/Models/gpu_support.cpp`, `Worker/demucs_gpu_worker.py`). It reads the same
+(`Source/Models/gpu_support.cpp`, `Worker/demucs_gpu_worker.py`). For Demucs it reads the same
 `.ggml` weights as the engine, so there is nothing to convert or download twice.
 
 | Card | PyTorch | Where | Needs |
@@ -65,7 +65,16 @@ get a private PyTorch, and nothing is installed before the user agrees
 AMD has its own folder, because Stem Fission pins PyTorch 2.16. NVIDIA and Intel are
 **untested**: there was no such card. torch-directml is not used.
 
-If the card worker fails or crashes, the engine splits on the CPU and the result says
+**Stem Fission.** NVIDIA needs nothing here: Stem Fission finds the card itself. On AMD,
+GPU support also installs Stem Fission's code (without its requirement of PyTorch 2.11,
+which AMD does not have yet) and AMD's torchaudio, and the worker runs with
+`--device cuda` in 16-bit precision. bfloat16 was less accurate (largest difference
+0.027 from the CPU, against 0.003). A setup made before this is topped up by choosing
+GPU with a Stem Fission model. On the RX 7900 XTX, Small split 4 minutes in 22 to 25 s;
+10 s of audio took 8 s on the card and 71 s on the CPU, and 30 s of stems matched the
+CPU's to 64 dB or better. Large has not been tried.
+
+If the card worker fails or crashes, the app splits on the CPU and the result says
 the GPU failed. A worker that hangs is not detected: Cancel stops it.
 
 On 2026-12-31, on a Radeon RX 7900 XTX with driver 26.8.1, Balanced split 4 minutes in

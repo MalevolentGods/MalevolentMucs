@@ -8,9 +8,13 @@ starts it like mm-worker:
 The model root holds the verified weights of one model. Nothing is downloaded
 here. During setup the host runs it once with --self-test KEY, which loads the
 model, tries a short sound, and records in device.txt where the model runs.
+
+With --device cuda it runs on an AMD card, from the Python of GPU support
+(Windows), and has no CPU path: the app has its own for that.
 """
 
 import argparse
+import functools
 import json
 import os
 import queue
@@ -61,7 +65,10 @@ def load(key, root, device):
     # On an Apple GPU, half precision makes Large about three times as fast as
     # float32, in half the memory. bfloat16, the package's choice for CUDA, is as fast
     # there but too far from the CPU's result for the self-test.
-    dtype = {"cuda": torch.bfloat16, "mps": torch.float16}.get(device, torch.float32)
+    # AMD's build on Windows is like the Apple GPU: float16 is accurate there
+    # (largest difference 0.003 on a Radeon RX 7900 XTX), bfloat16 is not (0.027).
+    cuda = torch.float16 if torch.version.hip else torch.bfloat16
+    dtype = {"cuda": cuda, "mps": torch.float16}.get(device, torch.float32)
     return StemSeparator.from_pretrained(variant, quality=quality, device=device, dtype=dtype, weights_dir=root)
 
 
@@ -194,8 +201,10 @@ def check_request(request):
         raise Failure("BAD_REQUEST", "unsupported request")
 
 
-def split(request, work, root, cancelled, progress):
+def split(request, work, root, cancelled, progress, forced=None):
     """Returns the stem files and the device that made them."""
+    if forced:
+        return separate(request, work, root, forced, cancelled, progress), "gpu"
     device = pick_device(request, root)
     try:
         files = separate(request, work, root, device, cancelled, progress)
@@ -283,6 +292,7 @@ def main():
     parser.add_argument("--work", type=Path)
     parser.add_argument("--model-root", type=Path, required=True)
     parser.add_argument("--self-test", choices=VARIANTS)
+    parser.add_argument("--device", choices=("cuda",))
     options = parser.parse_args()
     if options.self_test:
         try:
@@ -293,7 +303,7 @@ def main():
         return 0
     if options.work is None:
         parser.error("--work is required")
-    return serve(options.work, options.model_root)
+    return serve(options.work, options.model_root, run=functools.partial(split, forced=options.device))
 
 
 if __name__ == "__main__":

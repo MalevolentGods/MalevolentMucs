@@ -79,6 +79,9 @@ GpuChoice judge(const GpuCard& card, const HostSystem& h) {
     return c;
 }
 
+// AMD's environment also holds Stem Fission's code.
+constexpr const char* kStemFissionMarker = "graphics-stem-fission";
+
 std::string runtime_id(GpuVendor v) {
     switch (v) {
         case GpuVendor::nvidia: return "nvidia torch-2.16.0+cu132 demucs-4.1.0";
@@ -179,6 +182,13 @@ bool GpuSupport::installed(const HostSystem& h) const {
     return fs::exists(python(c.vendor), ec) && read_text(root(c.vendor) / "graphics") == runtime_id(c.vendor);
 }
 
+bool GpuSupport::runs_stem_fission(const HostSystem& h) const {
+    const auto c = choose_gpu(h);
+    std::error_code ec;
+    return c.vendor == GpuVendor::amd && installed(h) && fs::exists(root(c.vendor) / kStemFissionMarker, ec)
+        && read_text(root(c.vendor) / kStemFissionMarker) == sources_.package_url;
+}
+
 SetupPlan GpuSupport::plan(const HostSystem& h) const {
     using State = SetupCheck::State;
     SetupPlan p;
@@ -186,8 +196,9 @@ SetupPlan GpuSupport::plan(const HostSystem& h) const {
     auto add = [&](State s, std::string label, std::string text, std::string link = {}) {
         p.checks.push_back({s, std::move(label), std::move(text), std::move(link)});
     };
-    p.about = "Splitting with the Demucs models can use this PC’s graphics card, which is much faster than the "
-              "processor. It needs Python and PyTorch. The app gets everything for you.";
+    p.about = std::string("Splitting with the ") + (c.vendor == GpuVendor::amd ? "Demucs and Stem Fission" : "Demucs")
+            + " models can use this PC’s graphics card, which is much faster than the processor. "
+              "It needs Python and PyTorch. The app gets everything for you.";
     p.footer = "Everything stays in one folder, and you can remove it again. If the card fails, the processor splits instead.";
     add(c.ok ? State::ok : State::problem, "Graphics",
         c.ok ? c.card.name + (c.card.driver.empty() ? "" : ", driver " + c.card.driver) + "." : c.reason, c.link);
@@ -198,12 +209,14 @@ SetupPlan GpuSupport::plan(const HostSystem& h) const {
             "https://aka.ms/vs/17/release/vc_redist.x64.exe");
 
     const auto s = sizes(c.vendor);
-    p.download_bytes = s.download;
-    p.disk_bytes = s.disk;
+    // Set up before Stem Fission could use the card: only its small package is missing.
+    const bool top_up = c.vendor == GpuVendor::amd && installed(h);
+    p.download_bytes = top_up ? 30 * kGB / 1000 : s.download;
+    p.disk_bytes = top_up ? kGB / 2 : s.disk;
     const std::string from = c.vendor == GpuVendor::amd ? " from AMD, GitHub and PyPI." : " from GitHub, PyPI and pytorch.org.";
-    add(State::ok, "Download", (s.estimate ? "About " : "") + size_words(s.download) + from + " No account needed.");
-    add(h.free_disk_bytes >= s.disk ? State::ok : State::problem, "Disk space",
-        size_words(s.disk) + " free during setup. This PC has " + size_words(h.free_disk_bytes) + ".");
+    add(State::ok, "Download", (s.estimate || top_up ? "About " : "") + size_words(p.download_bytes) + from + " No account needed.");
+    add(h.free_disk_bytes >= p.disk_bytes ? State::ok : State::problem, "Disk space",
+        size_words(p.disk_bytes) + " free during setup. This PC has " + size_words(h.free_disk_bytes) + ".");
     if (c.vendor == GpuVendor::amd)
         add(State::ok, "Speed", "A 4-minute song took about 10 seconds with Balanced on a Radeon RX 7900 XTX.");
     else
@@ -226,6 +239,7 @@ SetupResult GpuSupport::install(const HostSystem& h, const std::function<void(co
 
     const auto marker = run.root / "graphics";
     fs::remove(marker, ec);
+    fs::remove(run.root / kStemFissionMarker, ec);
     // Stem Fission's environment is kept and added to.
     const bool have = fs::exists(run.python(), ec);
     const auto packages = [&] {
@@ -242,6 +256,9 @@ SetupResult GpuSupport::install(const HostSystem& h, const std::function<void(co
         }
         if (!run.pip({"--no-deps", "--require-hashes", "-r", path_utf8(worker_dir_ / "demucs_gpu_requirements.txt")}))
             return run.fail("Could not install Demucs." + hint);
+        // Without its requirements: it asks for a newer PyTorch than AMD has, and works with this one.
+        if (vendor == GpuVendor::amd && !run.pip({"--no-deps", sources_.package_url}))
+            return run.fail("Could not install Stem Fission." + hint);
         return true;
     };
     const auto check = [&] {
@@ -254,7 +271,8 @@ SetupResult GpuSupport::install(const HostSystem& h, const std::function<void(co
     if (run.prepare(!have) && packages() && check()) {
         fs::remove_all(run.root / "cache", ec);
         fs::remove_all(run.root / "tools", ec);
-        run.result.ok = write_text(marker, runtime_id(vendor)) || run.fail("Could not finish the setup.", false);
+        run.result.ok = (vendor != GpuVendor::amd || write_text(run.root / kStemFissionMarker, sources_.package_url))
+                     && write_text(marker, runtime_id(vendor)) || run.fail("Could not finish the setup.", false);
     }
     return run.result;
 }
@@ -266,6 +284,7 @@ std::string GpuSupport::remove(const HostSystem& h) const {
     std::error_code ec, first;
     auto drop = [&](const fs::path& p) { fs::remove_all(p, ec); if (ec && !first) first = ec; };
     drop(dir / "graphics");
+    drop(dir / kStemFissionMarker);
     const bool shared_in_use = vendor != GpuVendor::amd
                             && (fs::exists(dir / "env-ready", ec) || fs::exists(dir / "models", ec));
     if (!shared_in_use) {

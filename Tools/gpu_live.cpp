@@ -1,10 +1,11 @@
 // gpu_live.cpp - splits with GPU support through the app's own code, on a real
 // graphics card (Windows). Run by hand, never by ctest.
 //
-//   mm_gpu_live ROOT WORKER_DIR MM_WORKER MODELS RECORDING
+//   mm_gpu_live ROOT WORKER_DIR MM_WORKER MODELS RECORDING [MODEL]
 //
 // ROOT is the app's stem-fission folder, with GPU support set up next to it;
-// WORKER_DIR holds demucs_gpu_worker.py; MODELS holds one folder per model.
+// WORKER_DIR holds the two GPU workers' scripts; MODELS holds one folder per model.
+// Without MODEL, every Demucs model; a Stem Fission model has to be named.
 #include "App/app_controller.h"
 
 #include <chrono>
@@ -15,7 +16,7 @@ using namespace mm;
 namespace fs = std::filesystem;
 
 int main(int argc, char** argv) {
-    if (argc != 6) { std::fprintf(stderr, "usage: mm_gpu_live ROOT WORKER_DIR MM_WORKER MODELS RECORDING\n"); return 2; }
+    if (argc != 6 && argc != 7) { std::fprintf(stderr, "usage: mm_gpu_live ROOT WORKER_DIR MM_WORKER MODELS RECORDING [MODEL]\n"); return 2; }
     AppPaths p;
     p.stem_fission_dir = argv[1];
     p.worker_dir = argv[2];
@@ -27,10 +28,13 @@ int main(int argc, char** argv) {
     c.set_paths(p);
     c.setup_catalog();
     c.set_device(ComputeDevice::gpu);
+    const std::string only = argc == 7 ? argv[6] : "";
+    if (!only.empty() && !c.select_model(only)) { std::fprintf(stderr, "%s is not installed\n", only.c_str()); return 1; }
     if (!c.gpu_support_installed()) { std::fprintf(stderr, "GPU support is not set up in %s\n", argv[1]); return 1; }
     if (const auto err = c.import_local(argv[5], false); !err.empty()) { std::fprintf(stderr, "%s\n", err.c_str()); return 1; }
     for (const auto& id : c.catalog().ids()) {
-        if (id.rfind("stem-fission", 0) == 0 || !c.select_model(id)) continue;
+        if (only.empty() ? id.rfind("stem-fission", 0) == 0 : id != only) continue;
+        if (!c.select_model(id)) continue;
         const auto start = std::chrono::steady_clock::now();
         c.start_separation();
         while (c.separating()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
