@@ -25,8 +25,9 @@ fixture and the optional cancellation request.
 
 `input` is a basename for headerless little-endian interleaved stereo float32.
 Require exactly frames × 8 bytes, finite samples, a matching verified installed
-model key and sample rate, compatible mode 2, 4 or 6, a positive bounded thread
-budget and an engine-specific shift. For HTDemucs use 44100 Hz and 0–22050 shift
+model key and sample rate, a compatible mode from the model's advertised modes
+(current engines advertise 2 or 4), a positive bounded thread budget and an
+engine-specific shift. For HTDemucs use 44100 Hz and 0–22050 shift
 frames. The example revisions illustrate protocol semantics.
 Resolve only catalog-approved keys. The worker never accepts a URL or export path.
 

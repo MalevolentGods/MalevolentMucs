@@ -68,8 +68,11 @@ separators. Check all files before activation, pin the full revision during a jo
 budget staging alongside any previous install. The recording may have multiple
 successive jobs. Only a validated replacement changes the current result.
 
-Validate the complete label set against the selected mode. Balanced and both
-Stem Fission variants return vocals, drums, bass and other. Two outputs are vocals and the sum of drums, bass and other.
-Extended adds guitar and piano to four only with an approved six-source model.
+Validate the complete label set against the selected mode. Supported modes and
+their output labels come from the selected model's catalog record, not a fixed
+list. Balanced returns vocals, drums, bass and other (four). Stem Fission variants
+return vocals, drums, bass and other in four-part mode; in two-part mode outputs
+are vocals and the combined non-vocal parts (accompaniment). Each model advertises
+its own ordered source labels and modes; the app exposes exactly those.
 Bind by model labels rather than display order. Keep all stems stereo, duplicating
 mono input for inference. Preserve the original timeline for comparison.

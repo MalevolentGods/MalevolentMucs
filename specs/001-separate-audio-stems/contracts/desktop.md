@@ -10,8 +10,8 @@ failed or ready with an actionable reason. No startup network request.
 
 List Stem Fission v1-Small and v1-Large as separate on-demand models. Show total
 download and installed sizes, measured memory requirements and offline readiness.
-Disable six-part mode with an explanation. On model change, reuse the decoded source
-and return to review. Keep the previous result labeled with its own model and revision
+Disable any part count the selected model's catalog record does not advertise, with
+an explanation. On model change, reuse the decoded source and return to review. Keep the previous result labeled with its own model and revision
 while a replacement runs. Never relabel existing audio or silently switch engines.
 
 Accept one file by picker or drop. Support mono/stereo WAV, FLAC, MP3 and MP4 with

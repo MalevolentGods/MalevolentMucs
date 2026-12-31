@@ -1,0 +1,61 @@
+// local_picker.h - local audio/video import intake (T026; spec FR-002,
+// contracts/desktop.md Setup and import).
+//
+// Validates one chosen/dropped local file BEFORE separation: decodes it via the
+// local FFmpeg decoder to get authoritative duration/rate, identifies unusable
+// inputs (empty, corrupt, inaccessible, unsupported, no-audio) with a specific
+// reason and a "how to choose another" prompt, and applies the 120-minute
+// default duration cap (equality accepted; blocked unless Unlimited). This is
+// the non-UI core that a JUCE file picker and a drag-drop handler share.
+#ifndef MM_IMPORT_LOCAL_PICKER_H
+#define MM_IMPORT_LOCAL_PICKER_H
+
+#include "Protocol/frames.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace mm {
+
+enum class LocalImportState {
+    ok,               // usable for review
+    empty,            // empty file
+    corrupt,          // corrupt media
+    inaccessible,     // can't open / unreadable
+    unsupported,      // unsupported container/codec
+    no_audio,         // no decodable audio track
+    too_many_channels,// not mono/stereo
+    over_default_limit, // longer than 120 min (offer Unlimited/new source)
+    invalid,          // other invalid input
+};
+
+struct LocalImportResult {
+    bool ok = false;
+    LocalImportState state = LocalImportState::invalid;
+    std::string reason;             // specific, actionable reason
+    // Review data (FR-003) when ok:
+    std::string display_name;       // sanitized base name
+    std::optional<std::uint64_t> decoded_frames; // N
+    std::optional<std::uint64_t> sample_rate;    // R
+    int channels = 0;
+    bool over_default_limit = false; // for the Unlimited prompt
+    std::vector<float> samples;     // staged decoded interleaved floats (source rate)
+};
+
+// Validate and stage a local audio/video file. `allow_unlimited` reflects the
+// user's duration policy (false => default 120-min cap enforced). If `store` is
+// true, the decoded timeline is retained in `samples` for downstream staging.
+LocalImportResult import_local_file(const std::filesystem::path& path,
+                                    bool allow_unlimited = false,
+                                    bool store = true);
+
+// Convenience: is this state recoverable by choosing a different file (vs a
+// hard failure)? Always true per FR-002 "how to choose another."
+bool can_choose_another(LocalImportState s);
+
+} // namespace mm
+
+#endif // MM_IMPORT_LOCAL_PICKER_H

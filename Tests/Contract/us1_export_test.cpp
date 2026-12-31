@@ -1,0 +1,141 @@
+// us1_export_test.cpp - US1 export settings contract (T021; spec US1 AS4,
+// FR-011/FR-012, desktop.md Export settings).
+//
+// Offline contract test for the export settings matrix:
+//   - Defaults are Match Source + 24-bit (FR-011).
+//   - Rates offered: Match Source, 44.1, 48, 88.2, 96 kHz.
+//   - WAV depth: 16-bit int, 24-bit int, 32-bit float (float WAV offered).
+//   - FLAC depth: 16-bit, 24-bit only (32-bit float FLAC is invalid and thus
+//     not offered); FLAC encoding currently returns an honest "requires FFmpeg"
+//     error (research §4) rather than a bogus file.
+//   - All files in one export share the same settings.
+//   - Export length derives from the decoded timeline, and RF64 is selected when
+//     a WAV would exceed the classic RIFF 4 GiB limit.
+#include "Export/export_util.h"
+#include "Export/raw_export.h"
+#include "Export/verify_export.h"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
+
+using namespace mm;
+namespace fs = std::filesystem;
+
+static std::vector<float> signal(std::size_t n) {
+    std::vector<float> s(n * 2);
+    for (std::size_t i = 0; i < n; ++i) { s[2*i]=0.5f*std::sin(0.01f*(float)i); s[2*i+1]=0.25f*std::cos(0.02f*(float)i); }
+    return s;
+}
+
+int main() {
+    fs::path wd = fs::temp_directory_path() / "mm_us1_export";
+    std::error_code ec; fs::remove_all(wd, ec); fs::create_directories(wd, ec);
+
+    const std::uint64_t N = 1000;
+    auto samples = signal(N);
+    fs::path src = wd / "src"; fs::create_directories(src, ec);
+    fs::path stem_in = src / "vocals.f32";
+    { std::ofstream f(stem_in, std::ios::binary); f.write((const char*)samples.data(), (std::streamsize)(samples.size()*sizeof(float))); }
+
+    // ---- Defaults: Match Source + 24-bit (FR-011) --------------------------
+    ExportSettings def;
+    CHECK(def.format == ExportFormat::wav);
+    CHECK(!def.target_rate.has_value());       // Match Source
+    CHECK(def.depth == ExportDepth::bit24);
+    CHECK(def.resolved_rate() == 44100);        // source rate when no target
+
+    // ---- Rates offered: Match Source + 44.1/48/88.2/96 ---------------------
+    // A settings object with a target must resolve to that rate.
+    {
+        ExportSettings s; s.source_rate = 48000;
+        s.target_rate = 96000; CHECK(s.resolved_rate() == 96000);
+        s.target_rate = 44100; CHECK(s.resolved_rate() == 44100);
+        s.target_rate = 88200; CHECK(s.resolved_rate() == 88200);
+        s.target_rate = 48000; CHECK(s.resolved_rate() == 48000);
+        s.target_rate = std::nullopt; CHECK(s.resolved_rate() == 48000); // Match Source
+    }
+
+    // ---- WAV depth matrix: 16/24 int + 32-bit float, Match Source ----------
+    // (rate conversion to non-source rates requires FFmpeg resampling; see below)
+    {
+        const ExportDepth depths[] = {ExportDepth::bit16, ExportDepth::bit24, ExportDepth::bit32_float};
+        for (ExportDepth depth : depths) {
+            fs::path stg = wd / ("d" + std::to_string((int)depth));
+            fs::create_directories(stg, ec);
+            ExportSettings s; s.source_rate = 44100; s.depth = depth;
+            s.target_rate = std::nullopt; // Match Source
+            std::vector<RawTarget> t;
+            fs::path out = stg / "vocals.wav";
+            t.push_back({"vocals", stem_in, out});
+            ExportResult r;
+            CHECK(write_export_files(s, N, t, stg, r));
+            CHECK(r.ok);
+            auto vr = verify_export(t, 44100, N, 2);
+            CHECK(vr.ok);
+            CHECK(vr.frames == N);
+        }
+    }
+
+    // ---- Rate conversion (non-source) is rejected until FFmpeg resampling ----
+    {
+        ExportSettings s; s.source_rate = 44100; s.depth = ExportDepth::bit24;
+        s.target_rate = 96000; // would require resampling
+        fs::path stg = wd / "conv"; fs::create_directories(stg, ec);
+        std::vector<RawTarget> t = {{"vocals", stem_in, stg / "vocals.wav"}};
+        ExportResult r;
+        CHECK(!write_export_files(s, N, t, stg, r)); // honest: no silent misalignment
+        CHECK(!r.message.empty());
+    }
+
+    // ---- FLAC: 32-bit float invalid; only 16/24 offered; honest error -------
+    {
+        ExportSettings s24; s24.format = ExportFormat::flac; s24.depth = ExportDepth::bit24;
+        CHECK(s24.valid());
+        ExportSettings s16; s16.format = ExportFormat::flac; s16.depth = ExportDepth::bit16;
+        CHECK(s16.valid());
+        ExportSettings sf;  sf.format = ExportFormat::flac; sf.depth = ExportDepth::bit32_float;
+        CHECK(!sf.valid()); // FLAC never offers 32-bit float
+
+        // FLAC export returns an honest error until FFmpeg is linked (research §4).
+        fs::path stg = wd / "flac"; fs::create_directories(stg, ec);
+        std::vector<RawTarget> t = {{"vocals", stem_in, stg / "vocals.flac"}};
+        ExportResult r;
+        CHECK(!write_export_files(s24, N, t, stg, r));
+        CHECK(!r.ok);
+        CHECK(!r.message.empty());
+    }
+
+    // ---- Same settings shared across a set (FR-011) -------------------------
+    {
+        // Multiple targets all get identical settings (they share the one
+        // `settings` object passed to write_export_files).
+        fs::path stg = wd / "set"; fs::create_directories(stg, ec);
+        ExportSettings s; s.source_rate = 44100; s.depth = ExportDepth::bit16; s.target_rate = std::nullopt;
+        std::vector<std::string> labels = {"vocals","drums"};
+        std::vector<RawTarget> t;
+        for (auto& lbl : labels) t.push_back({lbl, stem_in, stg / (lbl + ".wav")});
+        ExportResult r;
+        CHECK(write_export_files(s, N, t, stg, r));
+        CHECK(r.ok);
+        for (auto& x : t) { auto vr = verify_export({x}, 44100, N, 2); CHECK(vr.ok); }
+    }
+
+    // ---- RF64 selected when WAV would exceed 4 GiB --------------------------
+    {
+        // 2 h stereo 96k 32-bit float => 11 GB sample data => RF64 needed.
+        FrameCount frames = 2ULL * 3600ULL * 96000ULL;
+        CHECK(needs_rf64(frames, 96000, 2, ExportDepth::bit32_float));
+        // small file does not.
+        CHECK(!needs_rf64(N, 44100, 2, ExportDepth::bit24));
+    }
+
+    fs::remove_all(wd, ec);
+    std::puts("us1_export_test: OK");
+    return 0;
+}

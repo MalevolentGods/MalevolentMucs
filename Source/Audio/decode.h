@@ -1,0 +1,50 @@
+// decode.h - audio/video decoding to a raw timeline (T014; spec FR-002,
+// data-model.md Recording & Import state).
+//
+// Uses the vendored network-disabled FFmpeg (LGPL-only) to decode one local
+// audio/video container into a single finite nonempty mono/stereo track:
+//   - decodes WAV/FLAC/MP3/MP4-AAC (and other FFmpeg-supported audio)
+//   - counts decoded frames AFTER codec priming and padding (authoritative),
+//   - preserves the original sample rate,
+//   - rejects empty / corrupt / no-audio / unreadable input with a reason,
+//   - keeps the source read-only (never writes to it, never follows links).
+#ifndef MM_AUDIO_DECODE_H
+#define MM_AUDIO_DECODE_H
+
+#include "Protocol/frames.h"
+
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mm {
+
+enum class DecodeError {
+    none,
+    cannot_open,       // unreadable / missing
+    no_audio,          // no audio stream
+    unsupported,       // unsupported container/codec
+    corrupt,           // malformed media
+    too_many_channels, // not mono/stereo
+    io,                // read failure
+};
+
+struct DecodedTrack {
+    bool ok = false;
+    DecodeError error = DecodeError::none;
+    std::string message;               // specific reason (FR-002 "explain how to choose another")
+    FrameCount frames = 0;             // decoded frame count N (post priming/padding)
+    FrameRate rate = 0;                // source sample rate R (preserved)
+    int channels = 0;                  // 1 or 2
+    std::vector<float> samples;        // interleaved [L][R] float, source rate
+    // The decoded audio is a copy; the original file is untouched/read-only.
+};
+
+// Decode `path` into raw interleaved float samples. The return `.ok` is true
+// for a valid finite nonempty mono/stereo track. Source file is opened read-only.
+DecodedTrack decode_media(const std::filesystem::path& path);
+
+} // namespace mm
+
+#endif // MM_AUDIO_DECODE_H

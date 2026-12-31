@@ -1,0 +1,59 @@
+# Notices & Component Rights
+
+Status: **REVIEWED** (2026-12-30) — see `cmake/deps/lock.json` for pinned provenance
+and `docs/youtube_retrieval_blocker.md` for the YouTube import gate.
+
+This file is the distribution release gate (constitution IV). Each component and
+model records origin, version, permitted use, redistribution terms, and required
+notices, and must be verified against the signed catalog before activation
+(spec FR-015). Unresolved permission blocks the affected distribution channel.
+
+## Components
+
+All code components below are vendored/dynamic-linked in the shipped app.
+
+| Component | Version | Origin | License / Terms | Required notice / obligation |
+|-----------|---------|--------|-----------------|------------------------------|
+| Eigen | dd8c71e62 (pin for demucs.cpp) | gitlab.com/libeigen/eigen | MPL-2.0 (module) / MIT subset (MPL2 + MINPACK/BSD files vendored) | Retain MPL-2.0 header in redistributed files; `COPYING*` kept in `cmake/deps/eigen/`. |
+| demucs.cpp | 4edae49 | github.com/sevagh/demucs.cpp | MIT (Code) — copyright (c) 2023 Sevag H | Redistribute the MIT notice text; code-only (weights separate). |
+| FFmpeg | 7.1 (built) | ffmpeg.org | **LGPL-2.1-or-later** (our build: GPL/nonfree disabled, network protocols off) — **dynamic-link only, NOT static** | Dynamic-link the libs (done via dylib/so); `COPYING.LGPLv2.1`/`COPYING.LGPLv3` in `cmake/deps/ffmpeg/`; no GPL components linked. |
+| JUCE | 8.0.3 (git tag) | juce-framework/JUCE | **AGPL-3.0** (selected, maintainer-approved 2026-12-30); commercial EULA documented as alternative | Distribute the complete corresponding source to recipients; include the AGPL notice in the app About; not GPL/MIT. |
+| libcurl (system) | 8.7.1 | Apple SDK (curl) | **curl license** (permissive, MIT-style + special redistribution clause); underlying OpenSSL/other vary by OS | Include the curl COPYING notice if redistributed; used for YouTube HTTPS (gated — see note). |
+| (BLAS) Accelerate (macOS) | OS-provided | Apple | System framework; no separate bundling | None beyond OS terms. |
+
+Build notes: FFmpeg is built LGPL-only and network-disabled; models and
+user media are never bundled. OpenBLAS is used only when `find_package(BLAS)`
+resolves on non-macOS targets; a notice for it (BSD-3-Clause) is added if it is
+linked in a release.
+
+## Models
+
+Model weights are **downloaded separately and are NOT included in this repo**.
+Maintainer decision (2026-12-29): **approved to pursue** distribution of Balanced
+(HTDemucs) and Stem Fission v1-Small/Large. An artifact is ACTIVATED only after
+its upstream permission and integrity are documented (constitution IV), and only
+verified-against-manifest files become active (FR-015).
+
+| Model | Version | Origin | Right status / obligation |
+|-------|---------|--------|--------------------------|
+| balanced (htdemucs) | pin per research §2 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MT code ≠ weight rights (research §2). Local working copy verified (SHA-256 `72b17c42...`); **distribution still BLOCKED** until upstream weight redistribution permission documented. |
+| stem-fission-v1-small | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | MIT notices recorded (`contracts/stem-fission.reference.json`); **pending download + integrity** for shipping. |
+| stem-fission-v1-large | ae009a93 | Meta stem-fission (MIT) | MIT notices recorded; **pending download + integrity** for shipping. |
+
+## Integrity verification (before activation)
+
+- [x] Balanced local `.ggml` downloaded + size/SHA-256 checked + `load_demucs_model` loads (533 tensors, 4-source).
+- [x] Catalog entries for SF v1-Small/Large carry per-role digests from `stem-fission.reference.json`.
+- [ ] Stem Fission weights downloaded + verified against catalog (awaiting ~6 GB artifacts).
+- [ ] demucs weight **distribution** permission recorded (currently UNCERTAIN — blocks release).
+- [x] Component provenance/licenses recorded above.
+
+## Open distribution gates (do not ship until resolved)
+
+- **JUCE AGPL-3.0**: source-release obligation is accepted for this open-source
+  project. Confirm the About/notice ships AGPL text + source offer.
+- **demucs weight rights**: recorder of upstream redistribution permission
+  required before Balanced is offered for download (research §2).
+- **YouTube direct import**: blocked by YouTube signed-out/signed-URL gating
+  (see `docs/youtube_retrieval_blocker.md`); MVP uses local/creator-export input.
+- **packaging/signing + win-x64 (Zeus) acceptance**: T068 gate not yet run.

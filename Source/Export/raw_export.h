@@ -1,0 +1,42 @@
+// raw_export.h - raw stem + mix export pipeline (T030).
+#ifndef MM_EXPORT_RAW_EXPORT_H
+#define MM_EXPORT_RAW_EXPORT_H
+
+#include "Export/export_util.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mm {
+
+// A rendered channel buffer (interleaved float samples) for one output file.
+struct ChannelData {
+    std::vector<float> samples; // interleaved [L R] or single channel
+    int channels = 2;
+};
+
+struct ExportResult {
+    bool ok = false;
+    std::string message;
+    std::filesystem::path staging_folder;
+};
+
+// Writes a collection of labeled outputs into `staging_dir`. Each target is
+// encoded to `settings.format` at `settings.resolved_rate()`/depth with the
+// given `frame_count`; identical settings across all files. On any error the
+// function returns false and leaves no partial file (caller removes staging).
+bool write_export_files(const ExportSettings& settings,
+                        FrameCount frame_count,
+                        const std::vector<RawTarget>& targets,
+                        const std::filesystem::path& staging_dir,
+                        ExportResult& result);
+
+// Write a single raw target file. Exposed for testing.
+bool write_one_wav(const ChannelData& data, FrameRate rate,
+                   ExportDepth depth, const std::filesystem::path& out,
+                   std::string& err);
+
+} // namespace mm
+
+#endif // MM_EXPORT_RAW_EXPORT_H

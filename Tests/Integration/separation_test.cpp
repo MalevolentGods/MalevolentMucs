@@ -1,0 +1,123 @@
+// separation_test.cpp - host-side separation orchestration (T029).
+//
+// Integration test: spawns the real mm-worker via run_separation() and checks
+// the complete / failed / cancelled outcome paths. Requires the worker binary
+// path (MM_WORKER_PATH via compile definition) and an input file + model root.
+// When the engine build (MM_HAVE_DEMUCS) is present AND a model file exists in
+// the model root, a real separation must complete; otherwise the worker reports
+// a safe failure. This validates the orchestration state machine, validation,
+// and process lifecycle regardless of engine availability.
+#include "Jobs/separation.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifndef MM_WORKER_PATH
+#define MM_WORKER_PATH "mm-worker"
+#endif
+
+#define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
+
+using namespace mm;
+
+namespace {
+std::vector<float> make_signal() {
+    std::vector<float> s;
+    for (int i = 0; i < 44100; ++i) {
+        s.push_back(0.4f * std::sin(0.03f * i));
+        s.push_back(0.3f * std::sin(0.02f * i));
+    }
+    return s;
+}
+} // namespace
+
+int main() {
+    // ---- Prepare a scratch work dir with a 44100-frame stereo input ---------
+    std::filesystem::path wd = std::filesystem::temp_directory_path() / "mm_sep_test";
+    std::error_code ec;
+    std::filesystem::remove_all(wd, ec);
+    std::filesystem::create_directories(wd / "in", ec);
+    {
+        auto sig = make_signal();
+        std::ofstream f(wd / "in" / "input.f32", std::ios::binary);
+        f.write(reinterpret_cast<const char*>(sig.data()),
+                static_cast<std::streamsize>(sig.size() * sizeof(float)));
+    }
+
+    // Model root: engine model if present (env MM_MODEL_ROOT), else empty.
+    const char* model_root = std::getenv("MM_MODEL_ROOT");
+    std::string root_opt = model_root ? std::string(model_root) : std::string();
+
+    // ---- Case 1: complete (or safe-fail) with a valid input -----------------
+    {
+        SeparationRequest req;
+        req.worker_path = MM_WORKER_PATH;
+        req.work_dir = (wd / "in").string();
+        req.model_root = root_opt.empty() ? "/nonexistent" : root_opt;
+        req.job_id = "sep1";
+        req.input = "input.f32";
+        req.frames = 44100;
+        req.rate = 44100;
+        req.model_key = "balanced";
+        req.revision = "r1";
+        req.mode = 4;
+        req.threads = 1;
+
+        std::uint64_t last_done = 0;
+        auto res = run_separation(req,
+            [&](const std::string&, std::uint64_t d, std::uint64_t) { last_done = d; },
+            []() { return false; });
+
+        if (!root_opt.empty()) {
+            // Engine mode: must complete with a validated set.
+            CHECK(res.status == SeparationStatus::complete);
+            CHECK(res.stems.has_value());
+            CHECK(res.stems->complete());
+            CHECK(res.stems->label_to_file.size() == 4);
+            // Stem files present in work dir.
+            for (auto& lb : res.stems->label_to_file)
+                CHECK(std::filesystem::is_regular_file(wd / "in" / lb.second));
+        } else {
+            // Safe-fail mode (no model): engine reports a failure, not a crash.
+            CHECK(res.status == SeparationStatus::failed ||
+                  res.status == SeparationStatus::launch_failed);
+        }
+    }
+
+    // ---- Case 2: missing input -> worker rejects, host surfaces failure -----
+    {
+        SeparationRequest req;
+        req.worker_path = MM_WORKER_PATH;
+        req.work_dir = (wd / "in").string();
+        req.model_root = root_opt.empty() ? "/nonexistent" : root_opt;
+        req.job_id = "sep2";
+        req.input = "missing.f32";
+        req.frames = 44100; req.rate = 44100;
+        req.model_key = "balanced"; req.revision = "r1"; req.mode = 4; req.threads = 1;
+        auto res = run_separation(req, nullptr, []() { return false; });
+        CHECK(res.status == SeparationStatus::failed);
+    }
+
+    // ---- Case 3: optimistic cancellation ------------------------------------
+    {
+        SeparationRequest req;
+        req.worker_path = MM_WORKER_PATH;
+        req.work_dir = (wd / "in").string();
+        req.model_root = root_opt.empty() ? "/nonexistent" : root_opt;
+        req.job_id = "sep3";
+        req.input = "input.f32";
+        req.frames = 44100; req.rate = 44100;
+        req.model_key = "balanced"; req.revision = "r1"; req.mode = 4; req.threads = 1;
+        auto res = run_separation(req, nullptr, []() { return true; }); // always cancel
+        CHECK(res.status == SeparationStatus::cancelled);
+    }
+
+    std::filesystem::remove_all(wd, ec);
+    std::puts("separation_test: OK");
+    return 0;
+}

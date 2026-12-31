@@ -106,8 +106,9 @@ muted-vocal mix with raw exports made before and after changing the mixer.
 
 ### User Story 4 - Choose and prepare a separation mode (Priority: P2)
 
-A musician needs vocals and accompaniment for rehearsal or separate guitar and piano
-parts for transcription. They want to see what is available before leaving Wi-Fi.
+A musician wants to pick which parts a recording is separated into — vocals and
+accompaniment for rehearsal, or the individual instruments a model can provide for
+transcription. They want to see what is available before leaving Wi-Fi.
 
 **Why this priority**: Users can choose the parts they need and prepare for offline work.
 
@@ -120,8 +121,9 @@ model download, then complete an authorized installation and check offline avail
    what is missing, its download size if offered, and how to proceed before any transfer.
 2. **Given** a working four-part model, **When** a second installation is interrupted
    or damaged, **Then** the original remains usable and the failed choice offers recovery.
-3. **Given** compatible installed models, **When** the user selects two or six parts,
-   **Then** the preview lists exactly the requested parts and the results match that list.
+3. **Given** compatible installed models, **When** the user selects a part count that
+   the chosen model's catalog entry advertises, **Then** the preview lists exactly the
+   requested parts and the results match that list.
 4. **Given** a fresh install, **When** first-run setup opens, **Then** the user can
    download the default model or defer setup. After installation, the default works
    offline and no additional model downloads until explicitly requested.
@@ -189,8 +191,9 @@ same recording with Balanced, Small and Large in turn and export each to a new f
   if the full recording cannot be processed.
 - A short clip must retain its exact length. A long recording must stay aligned through
   quiet passages and at the end, even after repeated seeking and looping.
-- A recording without guitar may yield an almost silent guitar stem. Warn users that
-  estimates can contain bleed. Never describe estimated tracks as original studio takes.
+- A recording lacking content for a requested part may yield an almost silent stem.
+  Warn users that estimates can contain bleed. Never describe estimated tracks as
+  original studio takes.
 - A duplicate filename, read-only folder, or insufficient space must leave existing files
   untouched and allow a different destination. A lost source must allow reselection.
 - A second separation request during an active job must leave that job running and
@@ -211,9 +214,11 @@ same recording with Balanced, Small and Large in turn and export each to a new f
   retaining resource checks, cancellation, and full-length export requirements.
 - **FR-003**: Before separation, the app MUST display the source name, duration, selected
   model, expected parts, and editable export destination. Starting requires user action.
-- **FR-004**: Balanced four-part separation MUST be the default. Two-part mode MUST yield
-  vocals and the combined non-vocal parts. Six-part mode MUST yield vocals, drums, bass,
-  guitar, piano, and other when a qualified six-part model is installed.
+- **FR-004**: Balanced four-part separation MUST be the default. Available part counts
+  come from the installed model's catalog entry (its advertised modes and ordered source
+  labels), not from a fixed list. Two-part mode MUST yield vocals and the combined
+  non-vocal parts. The app MUST NOT invent or promise parts the selected model does not
+  advertise; a model advertises additional parts only through its catalog record.
 - **FR-005**: The app MUST show each offered model's version, supported parts, size,
   installation status, and offline availability. It MUST explain unavailable choices,
   disclose separation limitations, and allow selection among compatible installed models.

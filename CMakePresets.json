@@ -1,0 +1,83 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 27,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "installDir": "${sourceDir}/stage/${presetName}",
+      "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "MM_BUILD_TESTS": "ON",
+        "MM_ENABLE_ENGINE": "ON",
+        "MM_ENABLE_BLAS": "ON"
+      }
+    },
+    {
+      "name": "mac-arm64",
+      "inherits": "base",
+      "displayName": "macOS Apple Silicon (development Mac)",
+      "description": "General validation target per plan.md; Apple Clang.",
+      "architecture": "arm64",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "MM_ENABLE_FFMPEG": "OFF",
+        "MM_ENABLE_GUI": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      }
+    },
+    {
+      "name": "win-x64",
+      "inherits": "base",
+      "displayName": "Windows x64 (Zeus)",
+      "description": "Windows-specific validation target per plan.md; MSVC.",
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "hostOS": "Windows"
+        }
+      },
+      "architecture": "x64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "MM_ENABLE_FFMPEG": "OFF",
+        "MM_ENABLE_GUI": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "mac-arm64", "configurePreset": "mac-arm64", "configuration": "Release" },
+    { "name": "win-x64", "configurePreset": "win-x64", "configuration": "Release" }
+  ],
+  "testPresets": [
+    {
+      "name": "mac-arm64",
+      "configurePreset": "mac-arm64",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true },
+      "filter": { "label": ["offline"] }
+    },
+    {
+      "name": "win-x64",
+      "configurePreset": "win-x64",
+      "configuration": "Release",
+      "output": { "outputOnFailure": true },
+      "filter": { "label": ["offline"] }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+// verify_export.h - pre-publication verification (T031, FR-012).
+#ifndef MM_EXPORT_VERIFY_EXPORT_H
+#define MM_EXPORT_VERIFY_EXPORT_H
+
+#include "Export/raw_export.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mm {
+
+struct VerifyResult {
+    bool ok = false;
+    std::string message;        // reason when !ok
+    std::uint64_t frames = 0;   // decoded frame count (must match expected)
+};
+
+// Reopen and decode every staged WAV file, checking:
+//   - the file exists and is a supported WAV/RF64
+//   - sample rate matches expected
+//   - decoded frame count matches `expected_frames` exactly
+//   - all samples are finite
+//   - every requested label is covered by exactly one file
+//   - channel layout is stereo (2)
+// Returns ok=false (never publishes) on any mismatch/incompleteness.
+VerifyResult verify_export(const std::vector<RawTarget>& targets,
+                           FrameRate expected_rate,
+                           std::uint64_t expected_frames,
+                           int expected_channels);
+
+} // namespace mm
+
+#endif // MM_EXPORT_VERIFY_EXPORT_H

@@ -60,7 +60,7 @@ cannot establish signed installer readiness.
    a separate optional install and try a corrupt artifact. Verify recovery and the old
    model. Disconnect, relaunch, drop a video and pick an audio file. Review and run two
    and four parts. Verify all formats, playback and export with zero network attempts.
-   Test six parts if enabled. Ensure unavailable modes explain their status.
+   Test each advertised part count. Ensure unadvertised modes explain their status.
 2. **Engine (SC-005, SC-008).** Compare the [worker](contracts/worker.md) with the
    matched Python reference using identical preprocessing, model, shift and fixture
    labels. Measure per-part signal-to-distortion ratio against known active references,
@@ -105,7 +105,7 @@ cannot establish signed installer readiness.
    Try a missing encoder, swapped component, incorrect digest and incomplete Large
    set. Verify no partial activation or background fetch. Install Large explicitly.
    With networking off and no Python or PyTorch installed, repeat the same recording
-   with each variant in two and four parts. Reject six parts and nonzero shifts.
+   with each variant in two and four parts. Reject any unadvertised mode and nonzero shifts.
    Reuse a previously imported video without another retrieval. Verify model identity
    and label mapping, including Small's joint order and Large's residual. Compare
    two-part accompaniment to the corresponding three-part sum. Test cancellation

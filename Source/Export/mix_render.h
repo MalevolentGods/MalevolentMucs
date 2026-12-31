@@ -1,0 +1,38 @@
+// mix_render.h - mix render export (T053; FR-011).
+#ifndef MM_EXPORT_MIX_RENDER_H
+#define MM_EXPORT_MIX_RENDER_H
+
+#include "Audio/audition_mix.h"
+#include "Audio/mix_table.h"
+#include "Export/export_util.h"
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace mm {
+
+struct MixRenderRequest {
+    const AuditionMix* mix = nullptr;
+    std::vector<StemBuffer> stems;      // full-length aligned stem buffers
+    ExportSettings settings;            // format/rate/depth
+    FrameCount source_frames = 0;       // original decoded frames N (for length)
+    std::filesystem::path output;       // staged mix output path
+};
+
+struct MixRenderResult {
+    bool ok = false;
+    std::string message;
+    std::filesystem::path output;       // staged mix file
+    bool would_clip = false;            // detected potential overflow (FR-011)
+};
+
+// Renders the CURRENT mixer state to a single WAV file covering the FULL
+// recording (transport position/loop ignored per FR-011). Only the mix render
+// applies gain/mute/solo; raw exports never do. Writes a staged file; caller
+// publishes it via publish.cpp. Detects overflow and reports would_clip.
+MixRenderResult render_mix_to_file(const MixRenderRequest& req);
+
+} // namespace mm
+
+#endif // MM_EXPORT_MIX_RENDER_H

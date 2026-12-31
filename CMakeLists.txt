@@ -1,0 +1,220 @@
+cmake_minimum_required(VERSION 3.27)
+project(malevolent_mucs
+  VERSION 0.1.0
+  DESCRIPTION "Malevolent Mucs - standalone stem separation"
+  LANGUAGES C CXX ASM)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# ---------------------------------------------------------------------------
+# Options
+# ---------------------------------------------------------------------------
+option(MM_ENABLE_GUI "Build the JUCE desktop app (AGPLv3 vendored JUCE 8)" ON)
+option(MM_ENABLE_FFMPEG "Build FFmpeg media decode path (network-disabled media lib)" ON)
+option(MM_ENABLE_LIBCURL "Build the libcurl HTTPS retrieval path (T045)" ON)
+option(MM_ENABLE_ENGINE "Build native inference adapter (Eigen/BLAS; requires vendored demucs_cpp)" OFF)
+option(MM_ENABLE_BLAS "Link a BLAS backend for Eigen inference (Accelerate on arm64)" ON)
+option(MM_ENABLE_QUALIFICATION "Build qualification/engine test group (requires model artifacts)" OFF)
+option(MM_BUILD_TESTS "Build the test suites" ON)
+
+set(MM_DEPENDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps" CACHE PATH
+  "Directory containing vendored external dependencies")
+
+# ---------------------------------------------------------------------------
+# Lock manifest: dependency provenance is pinned in cmake/deps/lock.json by
+# T003. Nothing is fetched implicitly at configure time except when a dependency
+# is both enabled and marked as fetchable in that manifest.
+# ---------------------------------------------------------------------------
+if(NOT EXISTS "${MM_DEPENDS_DIR}/lock.json")
+  message(WARNING "cmake/deps/lock.json not found - dependency lock manifest is a release gate (constitution)")
+endif()
+
+# ---------------------------------------------------------------------------
+# Shared protocol + core sources (no external deps) always built.
+# ---------------------------------------------------------------------------
+set(MM_PROTOCOL_SOURCES
+  Source/Protocol/frames.cpp
+  Source/Protocol/messages.cpp
+  Source/Protocol/diagnostics.cpp
+)
+set(MM_CORE_SOURCES
+  Source/Jobs/recording.cpp
+  Source/Jobs/job.cpp
+  Source/Jobs/separation.cpp
+  Source/Jobs/duration_policy.cpp
+  Source/Jobs/cancel.cpp
+  Source/Jobs/recovery.cpp
+  Source/Jobs/storage_check.cpp
+  Source/Models/catalog.cpp
+  Source/Models/catalog_sf.cpp
+  Source/Models/installation.cpp
+  Source/Models/verify.cpp
+  Source/Models/model_select.cpp
+  Source/Models/availability.cpp
+  Source/Models/installer.cpp
+  Source/Jobs/sf_dispatch.cpp
+  Source/Jobs/model_identity.cpp
+  Source/Import/provider.cpp
+  Source/Import/rights_confirm.cpp
+  Source/Import/youtube_eligibility.cpp
+  Source/Import/youtube_decode.cpp
+  Source/Import/youtube_provider.cpp
+  Source/Import/youtube_resolve.cpp
+  Source/Import/local_picker.cpp
+  Source/Audio/ab_comparison.cpp
+  Source/Audio/mix_table.cpp
+  Source/Audio/waveforms.cpp
+  Source/Audio/playback.cpp
+  Source/Audio/decode.cpp
+  Source/Audio/timeline.cpp
+  Source/Export/raw_export.cpp
+  Source/Export/verify_export.cpp
+  Source/Export/length.cpp
+  Source/Export/publish.cpp
+  Source/Export/mix_render.cpp
+  Source/Export/export_retry.cpp
+)
+
+add_library(mm_protocol STATIC ${MM_PROTOCOL_SOURCES})
+target_include_directories(mm_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_compile_definitions(mm_protocol PRIVATE MM_BUILD)
+
+# ---------------------------------------------------------------------------
+# Eigen3 (vendored, header-only) - provided for engine + future DSP targets.
+# ---------------------------------------------------------------------------
+add_library(mm_eigen INTERFACE)
+target_include_directories(mm_eigen INTERFACE
+  "${MM_DEPENDS_DIR}/eigen")
+
+add_library(mm_core STATIC ${MM_CORE_SOURCES})
+
+target_include_directories(mm_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+target_link_libraries(mm_core PUBLIC mm_protocol)
+
+# ---------------------------------------------------------------------------
+# Headless worker daemon. The engine adapters (demucs / Stem Fission) are only
+# compiled when their dependencies are vendored; the protocol/transport shell
+# is always built so the NDJSON contract can be exercised headlessly.
+# ---------------------------------------------------------------------------
+set(MM_WORKER_SOURCES
+  Worker/main.cpp
+  Worker/transport.cpp
+  Worker/adapters.cpp
+  Worker/demucs_adapter.cpp
+  Worker/streaming.cpp
+)
+add_executable(mm-worker ${MM_WORKER_SOURCES})
+target_include_directories(mm-worker PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/Source"
+  "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(mm-worker PRIVATE mm_protocol mm_core)
+
+# Optional native inference adapter linkage. demucs.cpp sources are compiled
+# under our own target when MM_ENABLE_ENGINE=ON; the host-adjacent engine
+# selection stays in the worker (plan.md: link inference only into the worker).
+if(MM_ENABLE_ENGINE)
+  # Compile the real Balanced adapter against the vendored demucs sources.
+  target_compile_definitions(mm-worker PRIVATE MM_HAVE_DEMUCS=1)
+
+  add_library(mm_demucs STATIC
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/conv.hpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/dsp.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/layers.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/lstm.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/encdec.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/crosstransformer.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/model_load.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/model_apply.cpp
+    ${MM_DEPENDS_DIR}/demucs_cpp/src/model_inference.cpp
+  )
+  target_include_directories(mm_demucs PUBLIC
+    ${MM_DEPENDS_DIR}/demucs_cpp/src
+    ${MM_DEPENDS_DIR}/eigen)
+
+  # BLAS backend for Eigen dense inference (demucs core is dense matmul).
+  # - macOS arm64: Accelerate framework (system-provided, no package).
+  # - Windows/other: find BLAS (OpenBLAS baseline per research.md §3).
+  set(MM_BLAS_LIBS)
+  if(MM_ENABLE_BLAS)
+    if(APPLE)
+      find_library(ACCELERATE_FRAMEWORK Accelerate)
+      if(ACCELERATE_FRAMEWORK)
+        list(APPEND MM_BLAS_LIBS "${ACCELERATE_FRAMEWORK}")
+        target_compile_definitions(mm_demucs PRIVATE EIGEN_USE_BLAS=1)
+        message(STATUS "Engine BLAS: Accelerate (${ACCELERATE_FRAMEWORK})")
+      else()
+        message(WARNING "Accelerate not found; Eigen inference will be scalar")
+      endif()
+    else()
+      find_package(BLAS)
+      if(BLAS_FOUND)
+        list(APPEND MM_BLAS_LIBS ${BLAS_LIBRARIES})
+        target_compile_definitions(mm_demucs PRIVATE EIGEN_USE_BLAS=1)
+      endif()
+    endif()
+  endif()
+  target_link_libraries(mm-worker PRIVATE mm_demucs mm_eigen ${MM_BLAS_LIBS})
+endif()
+
+# ---------------------------------------------------------------------------
+# FFmpeg media decode path (network-disabled, LGPL-only; vendored build).
+# ---------------------------------------------------------------------------
+if(MM_ENABLE_FFMPEG)
+  if(NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib" AND
+     NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.so")
+    message(WARNING "FFmpeg not found at ${MM_DEPENDS_DIR}/ffmpeg; decode/timeline disabled")
+  else()
+    add_library(mm_ffmpeg SHARED IMPORTED GLOBAL)
+    set_target_properties(mm_ffmpeg PROPERTIES
+      IMPORTED_LOCATION "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib")
+    target_include_directories(mm_ffmpeg INTERFACE "${MM_DEPENDS_DIR}/ffmpeg/include")
+    # Link the remaining FFmpeg libs to any consumer.
+    set(MM_FFMPEG_LIBS
+      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavformat.dylib
+      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib
+      ${MM_DEPENDS_DIR}/ffmpeg/lib/libswresample.dylib
+      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavutil.dylib)
+    target_link_libraries(mm_core PUBLIC ${MM_FFMPEG_LIBS})
+    target_compile_definitions(mm_core PUBLIC MM_HAVE_FFMPEG=1)
+    target_include_directories(mm_core PUBLIC "${MM_DEPENDS_DIR}/ffmpeg/include")
+    set(MM_FFMPEG_ENABLED TRUE)
+  endif()
+endif()
+
+if(MM_ENABLE_LIBCURL)
+  find_library(CURL_LIBRARY NAMES curl)
+  find_path(CURL_INCLUDE_DIR NAMES curl/curl.h)
+  if(CURL_LIBRARY AND CURL_INCLUDE_DIR)
+    target_link_libraries(mm_core PUBLIC ${CURL_LIBRARY})
+    target_include_directories(mm_core PUBLIC ${CURL_INCLUDE_DIR})
+    target_compile_definitions(mm_core PUBLIC MM_HAVE_LIBCURL=1)
+    message(STATUS "libcurl retrieval: ${CURL_LIBRARY}")
+  else()
+    message(WARNING "libcurl not found; YouTube retrieval returns network-unavailable")
+  endif()
+endif()
+
+if(MM_ENABLE_GUI)
+  # Vendored JUCE (AGPLv3). add_subdirectory provides juce_add_gui_app, etc.
+  add_subdirectory(${MM_DEPENDS_DIR}/juce "${CMAKE_CURRENT_BINARY_DIR}/juce")
+  # playback.cpp (in mm_core) uses the JUCE device API when GUI is enabled.
+  target_compile_definitions(mm_core PUBLIC MM_HAVE_JUCE_DEVICE=1)
+  target_link_libraries(mm_core PUBLIC juce::juce_audio_devices juce::juce_core)
+  add_subdirectory(Source/App)
+endif()
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+enable_testing()
+if(MM_BUILD_TESTS)
+  add_subdirectory(Tests)
+endif()
+
+# ---------------------------------------------------------------------------
+# Packaging / install
+# ---------------------------------------------------------------------------
+include(GNUInstallDirs)
+install(TARGETS mm-worker RUNTIME DESTINATION bin)
