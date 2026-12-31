@@ -42,6 +42,7 @@ MainContent::MainContent(AppController& ctrl)
 
     // ---- setup
     setup_.on_choose = [this] { choose_file(); };
+    setup_.on_use_damaged = [this] { use_damaged(); };
     setup_.on_cancel_import = [this] { ctrl_.cancel_import(); };
     setup_.on_separate = [this] { begin_separation(); };
     setup_.on_back = [this] { show(AppScreen::stems); };
@@ -120,6 +121,7 @@ MainContent::MainContent(AppController& ctrl)
     stems_.on_new_recording = [this] {
         ctrl_.clear_recording();
         notice_ = import_error_ = over_limit_path_ = {};
+        damaged_ = {};
         over_limit_youtube_ = false;
         show(AppScreen::setup);
     };
@@ -281,6 +283,7 @@ void MainContent::refresh_setup() {
     s.importing = importing_;
     s.import_stage = import_stage_;
     s.import_error = import_error_;
+    s.damaged = damaged_.state == LocalImportState::damaged;
     s.notice = notice_;
     setup_.set_state(s);
 }
@@ -302,6 +305,7 @@ void MainContent::import_file(const juce::String& path) {
     importing_ = juce::File(path).getFileName();
     import_stage_ = u8("Tasting it…");
     import_error_ = notice_ = {};
+    damaged_ = {};
     over_limit_path_ = path; // cleared unless the limit stops it
     from_youtube_ = over_limit_youtube_ = false;
     show(AppScreen::setup);
@@ -313,6 +317,7 @@ void MainContent::import_youtube() {
     importing_ = "YouTube video";
     import_stage_ = u8("Getting ready…");
     import_error_ = notice_ = over_limit_path_ = {};
+    damaged_ = {};
     from_youtube_ = true;
     over_limit_youtube_ = false;
     show(AppScreen::setup);
@@ -330,6 +335,14 @@ void MainContent::imported(LocalImportResult& r) {
         import_error_ = name + " lasts " + u8(duration_text(r.decoded_frames.value_or(0), r.sample_rate.value_or(0)))
                       + ". Tick " + u8("“Allow recordings over 120 minutes”") + " to use it.";
         over_limit_youtube_ = from_youtube_;
+    } else if (r.state == LocalImportState::damaged) {
+        const auto rate = r.sample_rate.value_or(0);
+        const auto readable = u8(duration_text(r.decoded_frames.value_or(0), rate));
+        const auto stated = u8(duration_text(r.expected_frames.value_or(0), rate));
+        import_error_ = name + " is damaged or cut off. "
+                      + (r.expected_frames && stated != readable ? "Only " + readable + " of " + stated + " can be read."
+                                                                 : juce::String("Parts of it are missing."));
+        damaged_ = std::move(r);
     } else if (from_youtube_ && r.state != LocalImportState::cancelled) {
         import_error_ = u8(r.reason).upToFirstOccurrenceOf(" (", false, false);
     } else if (r.state != LocalImportState::cancelled) {
@@ -337,6 +350,16 @@ void MainContent::imported(LocalImportResult& r) {
         import_error_ = name + ": " + u8(r.reason).upToFirstOccurrenceOf(" (", false, false);
     }
     if (screen_ == AppScreen::setup) refresh_setup();
+}
+
+void MainContent::use_damaged() {
+    if (busy() || damaged_.state != LocalImportState::damaged) return;
+    accept_damaged(damaged_);
+    ctrl_.accept_import(std::move(damaged_), unlimited_);
+    damaged_ = {};
+    import_error_ = {};
+    if (from_youtube_) setup_.clear_youtube_link();
+    refresh_setup();
 }
 
 bool MainContent::isInterestedInFileDrag(const juce::StringArray& files) {
@@ -356,6 +379,7 @@ void MainContent::filesDropped(const juce::StringArray& files, int, int) {
 void MainContent::begin_separation() {
     if (busy() || !ctrl_.has_recording()) return;
     notice_ = import_error_ = {};
+    damaged_ = {};
     const auto& r = ctrl_.review();
     separating_.start(u8(r.source_name) + ", " + u8(r.duration_text()) + ". Splitting into " + juce::String(r.mode)
                           + " parts with " + u8(AppController::model_name(r.model_key)) + " on the "

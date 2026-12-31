@@ -51,6 +51,7 @@ private:
     void choose_file();
     void import_youtube();
     void imported(LocalImportResult& r);
+    void use_damaged();
     void begin_separation();
     void separation_ended(bool ok, const juce::String& message);
     void export_ended(const ExportOutcome& o);
@@ -76,6 +77,7 @@ private:
     bool from_youtube_ = false;       // the running or last import
     bool over_limit_youtube_ = false; // retried when the limit is lifted
     juce::String over_limit_path_; // retried when the limit is lifted
+    LocalImportResult damaged_; // waits for the user to use it anyway
     bool unlimited_ = false;
     bool gpu_available_ = false;
     std::string exported_folder_;

@@ -61,6 +61,49 @@ int main() {
         }
     }
 
+    // ---- damaged or cut-off files are never shortened silently ---------------
+    if (rate_conversion_available()) { // built with FFmpeg
+        const std::uint64_t N = 5 * 44100;
+        ChannelData cd; cd.channels = 1;
+        for (std::uint64_t i = 0; i < N; ++i) cd.samples.push_back(0.5f * std::sin(0.05f * (float)i) + 0.1f * std::sin(0.31f * (float)i));
+        std::string e;
+        const auto check_cut = [&](const fs::path& whole, const fs::path& cut) {
+            CHECK(import_local_file(whole).ok);
+            fs::copy_file(whole, cut);
+            fs::resize_file(cut, fs::file_size(whole) / 2);
+            auto r = import_local_file(cut);
+            CHECK(!r.ok && r.state == LocalImportState::damaged && !r.reason.empty());
+            CHECK(r.expected_frames == N && *r.decoded_frames > N / 4 && *r.decoded_frames < N * 3 / 4);
+            CHECK(r.samples.size() == *r.decoded_frames); // the readable part is kept
+            accept_damaged(r);
+            CHECK(r.ok && r.state == LocalImportState::ok);
+            return 0;
+        };
+        CHECK(write_one_wav(cd, 44100, ExportDepth::bit16, wd / "whole.wav", e));
+        CHECK(check_cut(wd / "whole.wav", wd / "cut.wav") == 0);
+
+        // A recorder that streams leaves the length open. That is not damage.
+        fs::copy_file(wd / "whole.wav", wd / "open.wav");
+        { std::fstream f(wd / "open.wav", std::ios::binary | std::ios::in | std::ios::out); f.seekp(40); f.write("\xff\xff\xff\xff", 4); }
+        auto open = import_local_file(wd / "open.wav");
+        CHECK(open.ok && *open.decoded_frames == N);
+
+        if (flac_export_available()) {
+            ExportSettings st;
+            st.format = ExportFormat::flac;
+            ChannelData two;
+            for (float s : cd.samples) { two.samples.push_back(s); two.samples.push_back(s * 0.5f); }
+            CHECK(write_audio_file(two, st, N, wd / "whole.flac", e));
+            CHECK(import_local_file(wd / "whole.flac").ok);
+            fs::copy_file(wd / "whole.flac", wd / "hit.flac");
+            const auto size = fs::file_size(wd / "hit.flac");
+            { std::fstream f(wd / "hit.flac", std::ios::binary | std::ios::in | std::ios::out); f.seekp((std::streamoff)size / 2); f << std::string(2000, 'x'); }
+            auto r = import_local_file(wd / "hit.flac");
+            CHECK(!r.ok && r.state == LocalImportState::damaged);
+            CHECK(*r.decoded_frames > N * 3 / 4); // carries on after the damage
+        }
+    }
+
     // ---- over 120-min limit -> blocked unless Unlimited --------------------
     {
         // Simulate by requesting import on a file whose decoded duration we

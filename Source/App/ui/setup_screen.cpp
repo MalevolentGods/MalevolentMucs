@@ -71,6 +71,7 @@ SetupScreen::SetupScreen()
       info_(body_font(16), col::mute),
       hint_(body_font(16), col::cream),
       choose_("Choose file", PillButton::Kind::secondary),
+      use_damaged_("Use it anyway", PillButton::Kind::secondary),
       youtube_title_(bold_font(18), col::cream),
       youtube_import_("Import", PillButton::Kind::secondary),
       youtube_rights_("I have the rights to download and process this video", 14.0f),
@@ -118,6 +119,7 @@ SetupScreen::SetupScreen()
     youtube_import_.onClick = [this] { if (on_youtube && rights_.confirmed()) on_youtube(rights_); };
 
     choose_.onClick = [this] { if (auto& f = s_.importing.isEmpty() ? on_choose : on_cancel_import) f(); };
+    use_damaged_.onClick = [this] { if (on_use_damaged) on_use_damaged(); };
     back_.onClick = [this] { if (on_back) on_back(); };
     separate_.onClick = [this] { if (on_separate) on_separate(); };
     parts_.on_change = [this](int i) { if (on_parts) on_parts(i == 0 ? 4 : 2); };
@@ -128,7 +130,7 @@ SetupScreen::SetupScreen()
     folder_.on_change = [this](const juce::String& f) { if (on_folder) on_folder(f); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*>{
-             &title_, &back_, &monster_, &file_, &info_, &hint_, &choose_, &youtube_title_, &youtube_link_,
+             &title_, &back_, &monster_, &file_, &info_, &hint_, &use_damaged_, &choose_, &youtube_title_, &youtube_link_,
              &youtube_import_, &youtube_rights_, &youtube_note_, &model_title_, &split_title_, &parts_,
              &device_title_, &device_, &remove_gpu_, &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
         addAndMakeVisible(c);
@@ -183,7 +185,9 @@ void SetupScreen::refresh() {
                                   : juce::String("WAV, FLAC, MP3 or MP4"));
         }
     }
-    hint_.set_text(busy ? "" : loaded ? "Drop another here, or" : "or");
+    const bool damaged = s_.damaged && !busy && !drag_over_;
+    use_damaged_.setVisible(damaged);
+    hint_.set_text(busy || damaged ? "" : loaded ? "Drop another here, or" : "or");
     choose_.setButtonText(busy ? "Cancel" : "Choose file");
     back_.setVisible(s_.has_result);
 
@@ -292,7 +296,9 @@ void SetupScreen::resized() {
     info_.setBounds(mouth.removeFromTop(info_h));
     mouth.removeFromTop(6);
     const int bw = choose_.ideal_width(16), hw = hint_.text_width();
-    auto line = mouth.withSizeKeepingCentre(bw + (hw ? hw + 12 : 0), 34);
+    const int uw = use_damaged_.isVisible() ? use_damaged_.ideal_width(16) + 12 : 0;
+    auto line = mouth.withSizeKeepingCentre(bw + (hw ? hw + 12 : 0) + uw, 34);
+    if (uw) use_damaged_.setBounds(line.removeFromLeft(uw).withTrimmedRight(12));
     hint_.setBounds(line.removeFromLeft(hw + 2).withSizeKeepingCentre(hw + 2, 20));
     choose_.setBounds(line.removeFromRight(bw));
 

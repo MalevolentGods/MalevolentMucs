@@ -72,6 +72,21 @@ if(WIN32 AND MM_FFMPEG_ENABLED)
         VERBATIM)
 endif()
 
+# On macOS the FFmpeg libraries go inside the app, so that it runs on any Mac.
+if(APPLE AND MM_FFMPEG_ENABLED)
+    find_program(MM_CODESIGN codesign REQUIRED)
+    set_property(TARGET mm_app APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/macos/bundle_ffmpeg.cmake")
+    add_custom_command(TARGET mm_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-DAPP=$<TARGET_BUNDLE_DIR:mm_app>"
+            "-DPROGRAMS=$<TARGET_FILE_NAME:mm_app>|$<TARGET_FILE_NAME:mm-worker>"
+            "-DFFMPEG=${MM_FFMPEG_DIR}"
+            "-DINSTALL_NAME_TOOL=${CMAKE_INSTALL_NAME_TOOL}"
+            "-DCODESIGN=${MM_CODESIGN}"
+            -P "${PROJECT_SOURCE_DIR}/cmake/macos/bundle_ffmpeg.cmake"
+        VERBATIM)
+endif()
+
 # The Stem Fission worker runs in the optional Python that the app sets up.
 foreach(f stem_fission_worker.py stem_fission_requirements.txt
             demucs_gpu_worker.py demucs_gpu_requirements.txt demucs_gpu_amd_requirements.txt)

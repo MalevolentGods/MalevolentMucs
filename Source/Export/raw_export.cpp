@@ -113,74 +113,57 @@ bool write_one_flac(const ChannelData& data, FrameRate rate, ExportDepth depth,
 } // namespace
 
 bool write_one_wav(const ChannelData& data, FrameRate rate, ExportDepth depth,
-                   const std::filesystem::path& out, std::string& err) {
+                   const std::filesystem::path& out, std::string& err, bool force_rf64) {
     if ((data.channels != 1 && data.channels != 2) || data.samples.empty()) {
         err = "invalid channel data";
         return false;
     }
-    std::uint16_t format_tag = is_float(depth) ? 3 : 1;
-    std::uint16_t channels = static_cast<std::uint16_t>(data.channels);
-    int bps = bytes_per_sample(depth);
-    std::uint16_t bits_per_sample = static_cast<std::uint16_t>(bps * 8);
-    std::uint16_t block_align = static_cast<std::uint16_t>(channels * bps);
-    std::uint64_t frame_count = data.samples.size() / (data.channels ? data.channels : 1);
+    const std::uint16_t channels = static_cast<std::uint16_t>(data.channels);
+    const std::uint16_t block_align = static_cast<std::uint16_t>(channels * bytes_per_sample(depth));
+    const std::uint64_t frames = data.samples.size() / channels;
+    const std::uint64_t data_size = frames * block_align;
+    const std::uint64_t pad = data_size % 2; // chunks have an even length
+    const bool rf64 = force_rf64 || needs_rf64(frames, rate, data.channels, depth);
+    // Everything after the first 8 bytes. ds64 adds a 28-byte chunk with its 8-byte header.
+    const std::uint64_t riff_size = 4 + (rf64 ? 8 + 28 : 0) + 8 + 16 + 8 + data_size + pad;
 
-    // fmt chunk
-    std::vector<std::uint8_t> fmt;
-    put_le16(fmt, format_tag);
-    put_le16(fmt, channels);
-    put_le32(fmt, static_cast<std::uint32_t>(rate));
-    put_le32(fmt, static_cast<std::uint32_t>(rate) * block_align);
-    put_le16(fmt, block_align);
-    put_le16(fmt, bits_per_sample);
-
-    // data chunk
-    std::vector<std::uint8_t> data_bytes;
-    data_bytes.reserve(data.samples.size() * static_cast<std::size_t>(bps));
-    for (float s : data.samples) append_sample(data_bytes, s, depth);
-    std::uint64_t data_size = data_bytes.size();
-
-    bool rf64 = (static_cast<std::uint64_t>(fmt.size()) + data_size + 12ULL) > 0xFFFFFFFFULL
-                || (data_size + 8ULL + fmt.size() + 8ULL + 44ULL) > 0xFFFFFFFFULL;
-    // Force RF64 when data alone cannot fit classic RIFF 32-bit size.
-    if (data_size + 36ULL > 0xFFFFFFFFULL) rf64 = true;
-
-    std::vector<std::uint8_t> file;
-    if (!rf64) {
-        put_str(file, "RIFF");
-        put_le32(file, static_cast<std::uint32_t>(4 + 8 + fmt.size() + 8 + data_size));
-        put_str(file, "WAVE");
-        put_str(file, "fmt ");
-        put_le32(file, static_cast<std::uint32_t>(fmt.size()));
-        file.insert(file.end(), fmt.begin(), fmt.end());
-        put_str(file, "data");
-        put_le32(file, static_cast<std::uint32_t>(data_size));
-        file.insert(file.end(), data_bytes.begin(), data_bytes.end());
-    } else {
-        // RF64
-        put_str(file, "RF64");
-        put_le32(file, 0xFFFFFFFF);
-        put_str(file, "WAVE");
-        put_str(file, "ds64");
-        put_le32(file, 28);
-        std::uint64_t riff_size = 4 + 8 + 12 + 28 + 8 + fmt.size() + 8 + data_size;
-        std::uint64_t sample_count = frame_count;
-        put_le64(file, riff_size);
-        put_le64(file, data_size);
-        put_le32(file, static_cast<std::uint32_t>(sample_count));
-        put_le32(file, 0);
-        put_str(file, "fmt ");
-        put_le32(file, static_cast<std::uint32_t>(fmt.size()));
-        file.insert(file.end(), fmt.begin(), fmt.end());
-        put_str(file, "data");
-        put_le64(file, data_size);
-        file.insert(file.end(), data_bytes.begin(), data_bytes.end());
+    std::vector<std::uint8_t> bytes;
+    put_str(bytes, rf64 ? "RF64" : "RIFF");
+    put_le32(bytes, rf64 ? 0xFFFFFFFFu : static_cast<std::uint32_t>(riff_size));
+    put_str(bytes, "WAVE");
+    if (rf64) { // the real sizes; the 32-bit fields hold 0xFFFFFFFF (EBU Tech 3306)
+        put_str(bytes, "ds64");
+        put_le32(bytes, 28);
+        put_le64(bytes, riff_size);
+        put_le64(bytes, data_size);
+        put_le64(bytes, frames);
+        put_le32(bytes, 0); // no further chunk sizes
     }
+    put_str(bytes, "fmt ");
+    put_le32(bytes, 16);
+    put_le16(bytes, is_float(depth) ? 3 : 1);
+    put_le16(bytes, channels);
+    put_le32(bytes, static_cast<std::uint32_t>(rate));
+    put_le32(bytes, static_cast<std::uint32_t>(rate) * block_align);
+    put_le16(bytes, block_align);
+    put_le16(bytes, static_cast<std::uint16_t>(bytes_per_sample(depth) * 8));
+    put_str(bytes, "data");
+    put_le32(bytes, rf64 ? 0xFFFFFFFFu : static_cast<std::uint32_t>(data_size));
 
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
     if (!f) { err = "cannot open output file: " + out.string(); return false; }
-    f.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
-    if (!f.good()) { err = "write failed: " + out.string(); return false; }
+    // Written in pieces, so that a long recording is not held in memory twice.
+    constexpr std::size_t kPiece = std::size_t{1} << 20;
+    const std::size_t total = static_cast<std::size_t>(frames) * channels;
+    for (std::size_t i = 0; i < total && f.good();) {
+        for (const std::size_t end = std::min(total, i + kPiece); i < end; ++i)
+            append_sample(bytes, data.samples[i], depth);
+        f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        bytes.clear();
+    }
+    if (pad) f.put('\0');
+    f.close();
+    if (!f) { err = "write failed: " + out.string(); return false; }
     return true;
 }
 

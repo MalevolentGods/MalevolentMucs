@@ -18,32 +18,98 @@
 namespace mm {
 namespace {
 
-bool read_u16_le(const std::vector<std::uint8_t>& b, std::size_t& o, std::uint16_t& v) {
-    if (o + 2 > b.size()) return false;
-    v = static_cast<std::uint16_t>(b[o]) | (static_cast<std::uint16_t>(b[o + 1]) << 8);
-    o += 2;
-    return true;
+std::uint64_t le(const std::uint8_t* b, int bytes) {
+    std::uint64_t v = 0;
+    for (int i = 0; i < bytes; ++i) v |= static_cast<std::uint64_t>(b[i]) << (8 * i);
+    return v;
 }
-bool read_u32_le(const std::vector<std::uint8_t>& b, std::size_t& o, std::uint32_t& v) {
-    if (o + 4 > b.size()) return false;
-    v = static_cast<std::uint32_t>(b[o]) |
-        (static_cast<std::uint32_t>(b[o + 1]) << 8) |
-        (static_cast<std::uint32_t>(b[o + 2]) << 16) |
-        (static_cast<std::uint32_t>(b[o + 3]) << 24);
-    o += 4;
-    return true;
-}
-bool read_u64_le(const std::vector<std::uint8_t>& b, std::size_t& o, std::uint64_t& v) {
-    if (o + 8 > b.size()) return false;
-    v = 0;
-    for (int i = 0; i < 8; ++i) v |= static_cast<std::uint64_t>(b[o + static_cast<std::size_t>(i)]) << (8 * i);
-    o += 8;
-    return true;
-}
+bool tag_is(const std::uint8_t* b, const char* t) { return std::memcmp(b, t, 4) == 0; }
 
-bool tag_at(const std::vector<std::uint8_t>& b, std::size_t o, const char t[4]) {
-    for (int i = 0; i < 4; ++i) if (b[o + static_cast<std::size_t>(i)] != static_cast<std::uint8_t>(t[i])) return false;
-    return true;
+// Reads a whole WAV or RF64 file in pieces; returns "" or the reason it is not acceptable.
+std::string check_wav(const std::filesystem::path& p, FrameRate expected_rate,
+                      std::uint64_t expected_frames, int expected_channels) {
+    std::ifstream in(p, std::ios::binary);
+    std::error_code ec;
+    const std::uint64_t size = std::filesystem::file_size(p, ec);
+    if (!in || ec) return "missing staged file: " + p.string();
+    const auto read = [&](std::uint8_t* to, std::size_t n) {
+        return static_cast<bool>(in.read(reinterpret_cast<char*>(to), static_cast<std::streamsize>(n)));
+    };
+
+    std::uint8_t head[12];
+    if (size < sizeof head || !read(head, sizeof head)) return "file too small: " + p.string();
+    const bool rf64 = tag_is(head, "RF64");
+    if (!rf64 && !tag_is(head, "RIFF")) return "not a RIFF file: " + p.string();
+    if (!tag_is(head + 8, "WAVE")) return "missing WAVE";
+    std::uint64_t riff_size = le(head + 4, 4);
+    if (rf64 && riff_size != 0xFFFFFFFFULL) return "bad RF64 header in " + p.string();
+
+    std::uint64_t ds64_data = 0, ds64_frames = 0, data_len = 0, pos = sizeof head;
+    std::uint16_t fmt_tag = 0, channels = 0, block_align = 0, bits = 0;
+    std::uint32_t rate = 0;
+    bool have_ds64 = false, have_fmt = false, have_data = false;
+    while (!have_data && pos + 8 <= size) {
+        std::uint8_t ch[8];
+        if (!read(ch, sizeof ch)) break;
+        pos += sizeof ch;
+        std::uint64_t len = le(ch + 4, 4);
+        if (tag_is(ch, "data")) {
+            if (rf64 && len == 0xFFFFFFFFULL) {
+                if (!have_ds64) return "missing ds64: " + p.string();
+                len = ds64_data;
+            }
+            data_len = len;
+            have_data = true;
+            break; // the samples follow
+        }
+        if (len > size - pos) return "chunk exceeds file: " + p.string();
+        if (rf64 && tag_is(ch, "ds64") && len >= 28) {
+            std::uint8_t b[28];
+            if (!read(b, sizeof b)) break;
+            riff_size = le(b, 8);
+            ds64_data = le(b + 8, 8);
+            ds64_frames = le(b + 16, 8);
+            have_ds64 = true;
+        } else if (tag_is(ch, "fmt ") && len >= 16) {
+            std::uint8_t b[16];
+            if (!read(b, sizeof b)) break;
+            fmt_tag = static_cast<std::uint16_t>(le(b, 2));
+            channels = static_cast<std::uint16_t>(le(b + 2, 2));
+            rate = static_cast<std::uint32_t>(le(b + 4, 4));
+            block_align = static_cast<std::uint16_t>(le(b + 12, 2));
+            bits = static_cast<std::uint16_t>(le(b + 14, 2));
+            have_fmt = true;
+        }
+        pos += len + len % 2;
+        in.seekg(static_cast<std::streamoff>(pos));
+    }
+    if (!have_fmt || !have_data) return "missing fmt/data: " + p.string();
+
+    if (rate != expected_rate) return "wrong rate " + std::to_string(rate) + " != " + std::to_string(expected_rate);
+    if (channels != expected_channels) return "wrong channels";
+    if (bits != 16 && bits != 24 && bits != 32) return "unsupported bit width";
+    if (block_align != channels * bits / 8) return "bad block size in " + p.string();
+    if (data_len > size - pos) return "data chunk exceeds file";
+    if (riff_size != size - 8) return "wrong length in the header of " + p.string();
+    const std::uint64_t frames = data_len / block_align;
+    if (frames != expected_frames)
+        return "frame count " + std::to_string(frames) + " != expected " + std::to_string(expected_frames);
+    if (rf64 && ds64_frames != frames) return "wrong frame count in the header of " + p.string();
+
+    std::vector<std::uint8_t> piece(std::size_t{4} << 20);
+    for (std::uint64_t left = data_len; left > 0;) {
+        const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, piece.size()));
+        if (!read(piece.data(), n)) return "unreadable audio in " + p.string();
+        if (fmt_tag == 3 && bits == 32)
+            for (std::size_t i = 0; i + 4 <= n; i += 4) {
+                const std::uint32_t b = static_cast<std::uint32_t>(le(&piece[i], 4));
+                float s;
+                std::memcpy(&s, &b, sizeof s);
+                if (!std::isfinite(s)) return "non-finite sample in " + p.string();
+            }
+        left -= n;
+    }
+    return "";
 }
 
 // Decodes a whole FLAC file; returns "" or the reason it is not acceptable.
@@ -83,117 +149,11 @@ ExportVerifyResult verify_export(const std::vector<RawTarget>& targets,
         if (seen.count(t.label)) { r.message = "duplicate label: " + t.label; return r; }
         seen.insert(t.label);
 
-        if (t.output.extension() == ".flac") {
-            r.message = check_flac(t.output, expected_rate, expected_frames, expected_channels);
-            if (!r.message.empty()) return r;
-            r.frames = expected_frames;
-            continue;
-        }
-
-        std::ifstream in(t.output, std::ios::binary);
-        if (!in) { r.message = "missing staged file: " + t.output.string(); return r; }
-        std::vector<std::uint8_t> raw{std::istreambuf_iterator<char>(in),
-                                      std::istreambuf_iterator<char>()};
-        if (raw.size() < 12) { r.message = "file too small: " + t.output.string(); return r; }
-
-        // Inspect RIFF/RF64 container.
-        bool rf64 = tag_at(raw, 0, "RF64");
-        if (!rf64 && !tag_at(raw, 0, "RIFF")) { r.message = "not a RIFF file: " + t.output.string(); return r; }
-        std::size_t o = 4;
-        std::uint32_t riff_sz = 0; (void)riff_sz;
-        if (!read_u32_le(raw, o, riff_sz)) { r.message = "truncated header"; return r; }
-        if (o + 4 > raw.size() || !tag_at(raw, o, "WAVE")) { r.message = "missing WAVE"; return r; }
-        o += 4;
-
-        // Parse chunks looking for fmt and data.
-        std::uint16_t channels = 0, bits = 0, fmt_tag = 1;
-        std::uint32_t rate = 0;
-        std::size_t data_off = 0, data_len = 0;
-        std::uint64_t rf64_data_len = 0;
-        bool have_fmt = false, have_data = false;
-        std::size_t limit = raw.size();
-        while (o + 8 <= limit) {
-            const char* tag4 = reinterpret_cast<const char*>(&raw[o]);
-            std::size_t cstart = o;
-            o += 4;
-            std::uint32_t csz = 0;
-            if (!read_u32_le(raw, o, csz)) break;
-            if (rf64 && tag_at(raw, cstart, "ds64")) {
-                // ds64: riffSize(8) dataSize(8) sampleCount(4) table(4) ...
-                o += 4; // skip riff size lo/hi (we read as u64 next)
-                std::size_t oo = o;
-                std::uint64_t ds;
-                if (read_u64_le(raw, oo, ds)) rf64_data_len = ds;
-                o += csz;
-                continue;
-            }
-            if (tag_at(raw, cstart, "fmt ")) {
-                std::size_t fo = o;
-                read_u16_le(raw, fo, fmt_tag);
-                read_u16_le(raw, fo, channels);
-                read_u32_le(raw, fo, rate);
-                // byte rate (4) + block align (2):
-                fo += 6;
-                read_u16_le(raw, fo, bits);
-                have_fmt = true;
-                o += csz;
-            } else if (tag_at(raw, cstart, "data")) {
-                data_off = o;
-                data_len = csz;
-                have_data = true;
-                o += csz;
-            } else {
-                o += csz;
-                if (csz % 2) ++o; // pad to even
-            }
-            if (have_fmt && have_data) break;
-        }
-        if (!have_fmt || !have_data) { r.message = "missing fmt/data: " + t.output.string(); return r; }
-
-        std::uint64_t data_actual = rf64 ? rf64_data_len : data_len;
-
-        // Validate settings.
-        if (rate != expected_rate) { r.message = "wrong rate " + std::to_string(rate) + " != " + std::to_string(expected_rate); return r; }
-        if (channels != expected_channels) { r.message = "wrong channels"; return r; }
-        if (bits == 0) { r.message = "bad bit depth"; return r; }
-        // 24-bit = 3 bytes/sample; 16 = 2; 32 = 4. Compute frames.
-        std::uint64_t bytes_per_frame = static_cast<std::uint64_t>(channels) * (static_cast<std::uint64_t>(bits) / 8);
-        (void)bytes_per_frame;
-        std::uint64_t frame_count = 0;
-        if (bits == 16) frame_count = data_actual / (static_cast<std::uint64_t>(channels) * 2);
-        else if (bits == 24) frame_count = data_actual / (static_cast<std::uint64_t>(channels) * 3);
-        else if (bits == 32) frame_count = data_actual / (static_cast<std::uint64_t>(channels) * 4);
-        else { r.message = "unsupported bit width"; return r; }
-
-        if (data_off + data_actual > raw.size() && !rf64) {
-            // classic RIFF data length must fit in the file.
-            if (data_off + data_len > raw.size()) { r.message = "data chunk exceeds file"; return r; }
-        }
-        if (rf64 && data_off + data_actual > raw.size()) { r.message = "RF64 data exceeds file"; return r; }
-
-        // Non-finite + layout check by decoding samples for PCM int we only
-        // need to confirm the block is present; we do a lightweight parse to
-        // verify the first and last sample are finite for float files.
-        if (fmt_tag == 3 && bits == 32) {
-            // decode float samples and check finiteness
-            std::size_t soff = data_off;
-            std::uint64_t remain = std::min<std::uint64_t>(data_actual, raw.size() - data_off);
-            for (std::uint64_t i = 0; i + 4 <= remain; i += 4) {
-                std::uint32_t b = static_cast<std::uint32_t>(raw[soff + i]) |
-                                  (static_cast<std::uint32_t>(raw[soff + i + 1]) << 8) |
-                                  (static_cast<std::uint32_t>(raw[soff + i + 2]) << 16) |
-                                  (static_cast<std::uint32_t>(raw[soff + i + 3]) << 24);
-                float s;
-                std::memcpy(&s, &b, sizeof s);
-                if (!std::isfinite(s)) { r.message = "non-finite sample in " + t.output.string(); return r; }
-            }
-        }
-
-        if (frame_count != expected_frames) {
-            r.message = "frame count " + std::to_string(frame_count) + " != expected " + std::to_string(expected_frames);
-            return r;
-        }
-        r.frames = frame_count;
+        r.message = t.output.extension() == ".flac"
+            ? check_flac(t.output, expected_rate, expected_frames, expected_channels)
+            : check_wav(t.output, expected_rate, expected_frames, expected_channels);
+        if (!r.message.empty()) return r;
+        r.frames = expected_frames;
     }
 
     r.ok = true;

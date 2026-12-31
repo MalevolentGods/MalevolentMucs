@@ -34,7 +34,7 @@
       "mode": "vendor",
       "proof": "cmake/deps/ffmpeg (built from ffmpeg.org ffmpeg-7.1.tar.xz)",
       "license": "LGPL-2.1-or-later",
-      "reason": "Built LGPL-only, network-disabled, shared libs. configure: --disable-gpl --disable-nonfree --disable-network --disable-protocols --disable-programs --disable-encoders --disable-muxers --enable-*wav/pcm/flac/mp3/aac decoders & demuxers + swresample. Dynamic-link notice required (NOTICES). Windows x64: same tarball (sha256 40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6) built with MSVC, configure line in docs/windows.md."
+      "reason": "Built LGPL-only, network-disabled, shared libs. configure: --disable-gpl --disable-nonfree --disable-network --disable-protocols --disable-programs --disable-encoders --disable-muxers --enable-*wav/pcm/flac/mp3/aac decoders & demuxers + swresample. Dynamic-link notice required (NOTICES). Windows x64: same tarball (sha256 40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6) built with MSVC, configure line in docs/windows.md. macOS: cmake/deps/ffmpeg-macos, same tarball built for macOS 14 without autodetected libraries, configure line in docs/macos.md."
     },
     "openblas": {
       "version": "win-x64-baseline",

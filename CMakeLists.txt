@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.27)
+# The oldest macOS the app supports. Without this, a build runs only on the version
+# of macOS it was made on. Has no effect on other systems.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Oldest supported macOS")
 project(malevolent_mucs
   VERSION 0.1.0
   DESCRIPTION "Malevolent Mucs - standalone stem separation"
@@ -231,23 +234,25 @@ if(MM_ENABLE_FFMPEG AND WIN32)
     file(COPY ${MM_FFMPEG_DLLS} DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
   endif()
 elseif(MM_ENABLE_FFMPEG)
-  if(NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib" AND
-     NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.so")
-    message(WARNING "FFmpeg not found at ${MM_DEPENDS_DIR}/ffmpeg; decode/timeline disabled")
+  # macOS: built for macOS 14 and to be moved into the app (docs/macos.md).
+  if(APPLE)
+    set(MM_FFMPEG_DIR "${MM_DEPENDS_DIR}/ffmpeg-macos")
+    set(MM_FFMPEG_EXT dylib)
   else()
-    add_library(mm_ffmpeg SHARED IMPORTED GLOBAL)
-    set_target_properties(mm_ffmpeg PROPERTIES
-      IMPORTED_LOCATION "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib")
-    target_include_directories(mm_ffmpeg INTERFACE "${MM_DEPENDS_DIR}/ffmpeg/include")
-    # Link the remaining FFmpeg libs to any consumer.
-    set(MM_FFMPEG_LIBS
-      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavformat.dylib
-      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib
-      ${MM_DEPENDS_DIR}/ffmpeg/lib/libswresample.dylib
-      ${MM_DEPENDS_DIR}/ffmpeg/lib/libavutil.dylib)
-    target_link_libraries(mm_core PUBLIC ${MM_FFMPEG_LIBS})
+    set(MM_FFMPEG_DIR "${MM_DEPENDS_DIR}/ffmpeg")
+    set(MM_FFMPEG_EXT so)
+  endif()
+  if(NOT EXISTS "${MM_FFMPEG_DIR}/lib/libavcodec.${MM_FFMPEG_EXT}")
+    message(WARNING "FFmpeg not found at ${MM_FFMPEG_DIR}; decode/timeline disabled")
+  else()
+    # Programs in the build folder find the libraries here; the app carries its own.
+    list(APPEND CMAKE_BUILD_RPATH "${MM_FFMPEG_DIR}/lib")
+    set_property(TARGET mm-worker APPEND PROPERTY BUILD_RPATH "${MM_FFMPEG_DIR}/lib")
+    foreach(lib avformat avcodec swresample avutil)
+      target_link_libraries(mm_core PUBLIC "${MM_FFMPEG_DIR}/lib/lib${lib}.${MM_FFMPEG_EXT}")
+    endforeach()
     target_compile_definitions(mm_core PUBLIC MM_HAVE_FFMPEG=1)
-    target_include_directories(mm_core PUBLIC "${MM_DEPENDS_DIR}/ffmpeg/include")
+    target_include_directories(mm_core PUBLIC "${MM_FFMPEG_DIR}/include")
     set(MM_FFMPEG_ENABLED TRUE)
   endif()
 endif()

@@ -15,6 +15,13 @@ bool can_choose_another(LocalImportState s) {
     return true;
 }
 
+void accept_damaged(LocalImportResult& r) {
+    if (r.state != LocalImportState::damaged) return;
+    r.ok = true;
+    r.state = LocalImportState::ok;
+    r.reason.clear();
+}
+
 LocalImportResult import_local_file(const std::filesystem::path& path,
                                     bool allow_unlimited, bool store,
                                     const std::atomic<bool>* cancel) {
@@ -89,6 +96,12 @@ LocalImportResult import_local_file(const std::filesystem::path& path,
     }
 
     if (store) out.samples = std::move(dt.samples);
+    if (dt.damaged) {
+        if (dt.expected_frames > dt.frames) out.expected_frames = dt.expected_frames;
+        out.state = LocalImportState::damaged;
+        out.reason = "This recording is damaged or cut off, so parts of it are missing. Choose another copy.";
+        return out;
+    }
     out.ok = true;
     out.state = LocalImportState::ok;
     out.reason.clear();

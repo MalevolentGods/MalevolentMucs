@@ -130,6 +130,30 @@ int main() {
         CHECK(needs_rf64(frames, 96000, 2, ExportDepth::bit32_float));
         // small file does not.
         CHECK(!needs_rf64(N, 44100, 2, ExportDepth::bit24));
+
+        // The large-file header, on a small file: 36 bytes of ds64, then 32-bit
+        // size fields that point to it (EBU Tech 3306).
+        ChannelData cd;
+        cd.samples = signal(1000);
+        const fs::path p = wd / "large.wav";
+        std::string err;
+        CHECK(write_one_wav(cd, 96000, ExportDepth::bit24, p, err, /*force_rf64*/true));
+        std::ifstream in(p, std::ios::binary);
+        const std::string b{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto u = [&](std::size_t at, int n) {
+            std::uint64_t v = 0;
+            for (int i = 0; i < n; ++i) v |= std::uint64_t{static_cast<unsigned char>(b[at + (std::size_t)i])} << (8 * i);
+            return v;
+        };
+        CHECK(b.size() == 80 + 6000);
+        CHECK(b.substr(0, 4) == "RF64" && u(4, 4) == 0xFFFFFFFF && b.substr(8, 8) == "WAVEds64" && u(16, 4) == 28);
+        CHECK(u(20, 8) == b.size() - 8 && u(28, 8) == 6000 && u(36, 8) == 1000 && u(44, 4) == 0);
+        CHECK(b.substr(48, 4) == "fmt " && b.substr(72, 4) == "data" && u(76, 4) == 0xFFFFFFFF);
+        const RawTarget t{"large", {}, p};
+        CHECK(verify_export({t}, 96000, 1000, 2).ok);
+        CHECK(!verify_export({t}, 96000, 1001, 2).ok);
+        fs::resize_file(p, b.size() - 6);
+        CHECK(!verify_export({t}, 96000, 1000, 2).ok);
     }
 
     fs::remove_all(wd, ec);

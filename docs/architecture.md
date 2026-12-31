@@ -104,7 +104,11 @@ falling back to the built-in engine when it fails. See [windows.md](windows.md).
   counting frames after codec priming/padding; `Source/Audio/timeline.cpp` (T015)
   stores/loads the decoded timeline as a private cache (no URLs/paths). Dynamic-
   link notice required under LGPL. Built artifacts are gitignored via
-  `cmake/deps/ffmpeg/`; provenance in `cmake/deps/lock.json`.
+  `cmake/deps/ffmpeg/` (Windows) and `cmake/deps/ffmpeg-macos/`; provenance in
+  `cmake/deps/lock.json`, macOS build and bundling in `docs/macos.md`.
+  A file that is damaged or shorter than it states is reported as `damaged` with the
+  readable part; the app asks before it uses that part. An MP3 without a length header
+  that is cut between two frames, and changed samples inside a WAV, can't be detected.
 
 - `Tools/record_qualification_evidence.py` appends redacted qualification-evidence
   records to `artifacts/<revision>/<platform>/evidence.json` per data-model.md

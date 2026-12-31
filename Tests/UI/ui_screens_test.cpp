@@ -298,6 +298,15 @@ private:
         step([this] { std::ofstream(tmp_ / "notes.wav") << "this is not audio"; content().import_file((tmp_ / "notes.wav").string()); });
         wait("import error", [this] { return has_text("notes.wav: "); });
         shoot("Setup-bad-file");
+        step([this] {
+            fs::copy_file(tmp_ / "rehearsal-take-3.wav", tmp_ / "cut-short.wav", fs::copy_options::overwrite_existing);
+            fs::resize_file(tmp_ / "cut-short.wav", 44 + (fs::file_size(tmp_ / "cut-short.wav") - 44) / 2);
+            content().import_file((tmp_ / "cut-short.wav").string());
+        });
+        wait("damaged file", [this] { return has_text("cut-short.wav is damaged or cut off. Only 1:51 of 3:42 can be read."); });
+        shoot("Setup-damaged-file");
+        click("Use it anyway");
+        step([this] { EXPECT(has_text("1:51, stereo, 48 kHz") && !has_text("damaged")); });
         step([this] { content().import_file((tmp_ / "rehearsal-take-3.wav").string()); });
         wait("import", [this] { return has_text("3:42, stereo, 48 kHz"); });
         shoot("Setup");

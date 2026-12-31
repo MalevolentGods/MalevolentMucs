@@ -47,10 +47,11 @@ bool rate_conversion_available();
 // "16-bit", "24-bit" or "32-bit float".
 std::string depth_text(ExportDepth d);
 
-// Write a single raw target file. Exposed for testing.
+// Write a single raw target file. Exposed for testing; `force_rf64` writes the
+// large-file header for a file of any size.
 bool write_one_wav(const ChannelData& data, FrameRate rate,
                    ExportDepth depth, const std::filesystem::path& out,
-                   std::string& err);
+                   std::string& err, bool force_rf64 = false);
 
 } // namespace mm
 

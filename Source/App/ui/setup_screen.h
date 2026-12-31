@@ -22,6 +22,7 @@ struct SetupState {
     juce::String importing;       // file being read, or empty
     juce::String import_stage;    // what the import is doing
     juce::String import_error;    // shown in the monster's mouth
+    bool damaged = false;         // offers to use the readable part of the file
     juce::String notice;          // shown above the Separate button
 };
 
@@ -36,7 +37,7 @@ public:
     void clear_youtube_link();
     const RightsConfirmation& youtube_rights() const { return rights_; }
 
-    std::function<void()> on_choose, on_cancel_import, on_separate, on_back;
+    std::function<void()> on_choose, on_use_damaged, on_cancel_import, on_separate, on_back;
     std::function<void(const std::string& model_id)> on_model, on_remove_model;
     std::function<void()> on_remove_gpu;
     std::function<void(int)> on_parts;
@@ -58,7 +59,7 @@ private:
     PillButton back_;
     Monster monster_{Mood::open};
     TextBlock file_, info_, hint_;
-    PillButton choose_;
+    PillButton choose_, use_damaged_;
 
     TextBlock youtube_title_;
     juce::TextEditor youtube_link_;

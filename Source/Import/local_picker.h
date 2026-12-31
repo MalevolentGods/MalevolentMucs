@@ -30,6 +30,7 @@ enum class LocalImportState {
     no_audio,         // no decodable audio track
     too_many_channels,// not mono/stereo
     over_default_limit, // longer than 120 min (offer Unlimited/new source)
+    damaged,          // only part of it could be read; usable if the user agrees
     cancelled,        // the user stopped the import
     invalid,          // other invalid input
 };
@@ -44,6 +45,9 @@ struct LocalImportResult {
     std::optional<std::uint64_t> sample_rate;    // R
     int channels = 0;
     bool over_default_limit = false; // for the Unlimited prompt
+    // Length the file states, when `state` is damaged and the file states one. The
+    // readable part is in `samples`; accept_damaged() turns it into a usable import.
+    std::optional<std::uint64_t> expected_frames;
     std::vector<float> samples;     // staged decoded interleaved floats (source rate)
 };
 
@@ -54,6 +58,9 @@ LocalImportResult import_local_file(const std::filesystem::path& path,
                                     bool allow_unlimited = false,
                                     bool store = true,
                                     const std::atomic<bool>* cancel = nullptr);
+
+// The user chose to use the readable part of a damaged recording.
+void accept_damaged(LocalImportResult& r);
 
 // Convenience: is this state recoverable by choosing a different file (vs a
 // hard failure)? Always true per FR-002 "how to choose another."
