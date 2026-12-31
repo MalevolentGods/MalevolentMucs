@@ -7,6 +7,7 @@
 #include "App/app_controller.h"
 #include "App/ui/panel_screens.h"
 #include "App/ui/setup_screen.h"
+#include "App/ui/stem_fission_dialog.h"
 #include "App/ui/stems_screen.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -44,6 +45,8 @@ private:
     juce::Component& component(AppScreen s);
     bool busy() const { return ctrl_.separating() || ctrl_.exporting(); }
     void refresh_setup();
+    void open_model(const std::string& id);
+    void setup_done(const std::string& id, const SetupResult& r);
     void choose_file();
     void import_youtube();
     void imported(LocalImportResult& r);
@@ -62,6 +65,8 @@ private:
     ui::StemsScreen stems_;
     ui::ExportedScreen exported_;
     ui::CloseScreen closing_;
+    ui::StemFissionDialog dialog_;
+    std::string dialog_model_;
 
     AppScreen before_closing_ = AppScreen::setup;
     bool stopping_ = false;

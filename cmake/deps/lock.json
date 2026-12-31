@@ -47,8 +47,8 @@
       "version": "v1-small+v1-large",
       "revision": "68b464ecb92f6d6b60747e52a46279b77e401db5",
       "hash": null,
-      "mode": "disabled",
-      "reason": "Weights/artifacts not yet downloaded; MIT notices recorded for converted packages pending native adapter"
+      "mode": "user-install",
+      "reason": "Optional Python runtime and weights, set up by the app when the user chooses the model (Source/Models/stem_fission_setup.cpp). MIT."
     },
     "libcurl": {
       "version": "8.7.1",

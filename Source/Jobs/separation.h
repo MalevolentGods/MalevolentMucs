@@ -14,13 +14,15 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace mm {
 
 enum class SeparationStatus { running, complete, failed, cancelled, launch_failed };
 
 struct SeparationRequest {
-    std::string worker_path;       // path to mm-worker executable
+    std::string worker_path;       // path to mm-worker executable, or an interpreter
+    std::vector<std::string> worker_args; // before the protocol options, e.g. a script
     std::string work_dir;          // private scratch dir (host-owned)
     std::string model_root;        // read-only verified model root
 

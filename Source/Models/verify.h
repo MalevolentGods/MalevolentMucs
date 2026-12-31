@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace mm {
@@ -22,8 +23,10 @@ struct VerifyResult {
     std::string message;    // human reason when !ok
 };
 
-// Compute lowercase hex SHA-256 of a file, with a size check.
-VerifyResult sha256_of_file(const std::filesystem::path& path);
+// Compute lowercase hex SHA-256 and size of a file. keep_going, if given, is
+// polled and may stop it early.
+VerifyResult sha256_of_file(const std::filesystem::path& path,
+                            const std::function<bool()>& keep_going = {});
 
 // True iff the file matches its catalog record (role bytes + digest), i.e. the
 // artifact is whole and authentic per the signed manifest.

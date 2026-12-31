@@ -21,6 +21,7 @@ All code components below are vendored/dynamic-linked in the shipped app.
 | Dela Gothic One (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/delagothicone) | **OFL-1.1**, no Reserved Font Name | Embedded unmodified in the app with its licence, `Source/App/assets/fonts/DelaGothicOne-OFL.txt`. Not to be sold by itself. |
 | Familjen Grotesk (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/familjengrotesk) | **OFL-1.1**, no Reserved Font Name | Embedded with its licence, `Source/App/assets/fonts/FamiljenGrotesk-OFL.txt`. **Modified**: static 400, 600 and 700 weights instanced from the variable font with fontTools 4.60.1. Not to be sold by itself. |
 | libcurl (system) | 8.7.1 | Apple SDK (curl) | **curl license** (permissive, MIT-style + special redistribution clause); underlying OpenSSL/other vary by OS | Include the curl COPYING notice if redistributed; used to download the YouTube tools from GitHub. |
+| Stem Fission runtime (optional) | uv 0.11.32, CPython 3.12.13, PyTorch 2.16.0, torchaudio 2.11.1, stem-fission 68b464ec | GitHub, PyPI | uv MIT/Apache-2.0, Python PSF, PyTorch BSD-3-Clause, stem-fission MIT | Not bundled. Downloaded by the user's choice; each package keeps its licence in the installed folder. |
 | (BLAS) Accelerate (macOS) | OS-provided | Apple | System framework; no separate bundling | None beyond OS terms. |
 
 Build notes: FFmpeg is built LGPL-only and network-disabled; models and
@@ -49,14 +50,14 @@ verified-against-manifest files become active (FR-015).
 | Model | Version | Origin | Right status / obligation |
 |-------|---------|--------|--------------------------|
 | balanced (htdemucs) | pin per research §2 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MT code ≠ weight rights (research §2). Local working copy verified (SHA-256 `72b17c42...`); **distribution still BLOCKED** until upstream weight redistribution permission documented. |
-| stem-fission-v1-small | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | MIT notices recorded (`contracts/stem-fission.reference.json`); **pending download + integrity** for shipping. |
-| stem-fission-v1-large | ae009a93 | Meta stem-fission (MIT) | MIT notices recorded; **pending download + integrity** for shipping. |
+| stem-fission-v1-small | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | Not bundled. The user downloads the original files from Hugging Face in the app; size and SHA-256 are checked. |
+| stem-fission-v1-large | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | As above. |
 
 ## Integrity verification (before activation)
 
 - [x] Balanced local `.ggml` downloaded + size/SHA-256 checked + `load_demucs_model` loads (533 tensors, 4-source).
 - [x] Catalog entries for SF v1-Small/Large carry per-role digests from `stem-fission.reference.json`.
-- [ ] Stem Fission weights downloaded + verified against catalog (awaiting ~6 GB artifacts).
+- [x] Stem Fission weights are verified against the catalog when a user sets the model up.
 - [ ] demucs weight **distribution** permission recorded (currently UNCERTAIN — blocks release).
 - [x] Component provenance/licenses recorded above.
 

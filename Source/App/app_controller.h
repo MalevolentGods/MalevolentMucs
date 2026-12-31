@@ -29,6 +29,7 @@
 #include "Models/catalog.h"
 #include "Models/installation.h"
 #include "Models/model_select.h"
+#include "Models/stem_fission_setup.h"
 
 #include <atomic>
 #include <cstdint>
@@ -114,6 +115,26 @@ public:
     std::string install_balanced();          // offline from a local source dir
     void defer_setup() { setup_deferred_ = true; }
 
+    // The model that the next separation uses. Only installed models can be chosen.
+    std::string selected_model() const { return review_.model_key; }
+    bool select_model(const std::string& id);
+    bool model_installed(const std::string& id) const;
+    static std::string model_name(const std::string& id);
+
+    // ---- Stem Fission setup (optional Python runtime) -----------------------
+    // Nothing is downloaded before start_model_setup, which the host calls only
+    // after showing model_plan to the user.
+    SetupPlan model_plan(const std::string& id) const;
+    void start_model_setup(const std::string& id);
+    void cancel_model_setup() { cancel_setup_.store(true); }
+    bool setting_up() const { return setting_up_.load(); }
+    std::string setup_model_id() const; // running or last setup
+    SetupProgress setup_progress() const;
+    std::function<void(const SetupProgress&)> on_setup_progress;
+    std::function<void(const std::string& id, const SetupResult&)> on_setup_done;
+    std::string remove_model(const std::string& id); // "" or an error
+    void set_setup_sources(StemFissionSources s) { setup_.set_sources(std::move(s)); }
+
     // ---- import / review ----------------------------------------------------
     // Import a local file (enforces default 120-min cap unless unlimited).
     // Returns empty string on success, or a specific, actionable error (FR-002).
@@ -144,6 +165,9 @@ public:
     // GPU or CPU for the next separation. The stems match either way.
     void set_device(ComputeDevice d) { device_ = d; }
     ComputeDevice device() const { return device_; }
+    // Where the chosen model will run: the CPU too when setup found that this
+    // computer's GPU cannot run it.
+    ComputeDevice job_device() const;
 
     // ---- separation ----------------------------------------------------------
     void start_separation();
@@ -186,7 +210,11 @@ public:
     std::string export_mix(const std::string& destination);
 
     // ---- accessors -----------------------------------------------------------
-    void set_paths(const AppPaths& p) { paths_ = p; }
+    // Not while a job or a model setup runs.
+    void set_paths(const AppPaths& p) {
+        paths_ = p;
+        setup_ = StemFissionSetup(p.stem_fission_dir, p.worker_dir);
+    }
     const AppPaths& paths() const { return paths_; }
     const Catalog& catalog() const { return catalog_; }
     std::string last_error() const;
@@ -211,6 +239,13 @@ private:
     Catalog catalog_;
     Installation balanced_install_;
     bool setup_deferred_ = false;
+
+    StemFissionSetup setup_{{}, {}};
+    std::atomic<bool> setting_up_{false};
+    std::atomic<bool> cancel_setup_{false};
+    std::thread setup_thread_;
+    std::string setup_id_;         // guarded by state_mutex_
+    SetupProgress setup_progress_; // guarded by state_mutex_
 
     ReviewModel review_;
     ComputeDevice device_ = ComputeDevice::cpu;

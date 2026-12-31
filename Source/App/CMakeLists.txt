@@ -33,6 +33,7 @@ set(MM_APP_UI_SOURCES
     ui/monster.cpp
     ui/panel_screens.cpp
     ui/setup_screen.cpp
+    ui/stem_fission_dialog.cpp
     ui/stems_screen.cpp
     ui/widgets.cpp)
 if(APPLE)
@@ -70,5 +71,17 @@ if(WIN32 AND MM_FFMPEG_ENABLED)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MM_FFMPEG_DLLS} "$<TARGET_FILE_DIR:mm_app>"
         VERBATIM)
 endif()
+
+# The Stem Fission worker runs in the optional Python that the app sets up.
+foreach(f stem_fission_worker.py stem_fission_requirements.txt)
+  target_sources(mm_app PRIVATE "${PROJECT_SOURCE_DIR}/Worker/${f}")
+  set_source_files_properties("${PROJECT_SOURCE_DIR}/Worker/${f}" PROPERTIES
+      HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION Resources)
+  if(NOT APPLE)
+    add_custom_command(TARGET mm_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/Worker/${f}" "$<TARGET_FILE_DIR:mm_app>"
+        VERBATIM)
+  endif()
+endforeach()
 
 target_link_libraries(mm_app PRIVATE ${MM_APP_UI_LIBS})

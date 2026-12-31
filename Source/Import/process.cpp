@@ -41,11 +41,6 @@ private:
 
 } // namespace
 
-std::string path_utf8(const std::filesystem::path& p) {
-    const auto s = p.u8string();
-    return {s.begin(), s.end()};
-}
-
 #if defined(_WIN32)
 namespace {
 

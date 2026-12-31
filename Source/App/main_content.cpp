@@ -26,6 +26,7 @@ MainContent::MainContent(AppController& ctrl)
       youtube_setup_(u8(ctrl.paths().youtube_dir.string())), stems_(ctrl) {
     for (auto s : kScreens)
         addChildComponent(component(s));
+    addChildComponent(dialog_);
 
     gpu_available_ = ui::gpu_supported();
     if (gpu_available_) ctrl_.set_device(ComputeDevice::gpu);
@@ -44,6 +45,13 @@ MainContent::MainContent(AppController& ctrl)
     setup_.on_separate = [this] { begin_separation(); };
     setup_.on_back = [this] { show(AppScreen::stems); };
     setup_.on_get_model = [this] { first_run_.set_message({}); show(AppScreen::first_run); };
+    setup_.on_model = [this](const std::string& id) { open_model(id); };
+    setup_.on_remove_model = [this](const std::string& id) {
+        dialog_model_ = id;
+        const auto* e = ctrl_.catalog().find_id(id);
+        setup_.setEnabled(false);
+        dialog_.show_remove(u8(AppController::model_name(id)), e ? e->total_bytes : 0);
+    };
     setup_.on_parts = [this](int n) { ctrl_.set_mode(n); refresh_setup(); };
     setup_.on_device = [this](bool gpu) { ctrl_.set_device(gpu ? ComputeDevice::gpu : ComputeDevice::cpu); refresh_setup(); };
     setup_.on_youtube = [this](const RightsConfirmation& r) {
@@ -61,6 +69,23 @@ MainContent::MainContent(AppController& ctrl)
         else refresh_setup();
     };
     setup_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); refresh_setup(); };
+
+    // ---- Stem Fission popup
+    dialog_.on_install = [this] {
+        ctrl_.start_model_setup(dialog_model_);
+        dialog_.show_running(u8(AppController::model_name(dialog_model_)), {});
+        refresh_setup();
+    };
+    dialog_.on_stop = [this] { dialog_.set_stopping(); ctrl_.cancel_model_setup(); };
+    dialog_.on_use = [this] { ctrl_.select_model(dialog_model_); dialog_.close(); };
+    dialog_.on_remove = [this] {
+        notice_ = u8(ctrl_.remove_model(dialog_model_));
+        dialog_.close();
+    };
+    dialog_.on_closed = [this] {
+        setup_.setEnabled(true);
+        if (screen_ == AppScreen::setup) refresh_setup();
+    };
 
     // ---- job
     separating_.on_cancel = [this] { separating_.set_cancelling(); ctrl_.cancel(); };
@@ -115,6 +140,16 @@ MainContent::MainContent(AppController& ctrl)
             self->closing_.set_percent(p.stage == "load" ? 0 : p.percent());
         });
     };
+    ctrl_.on_setup_progress = [self](const SetupProgress& p) {
+        juce::MessageManager::callAsync([self, p] {
+            if (!self || !self->ctrl_.setting_up()) return;
+            self->dialog_.set_progress(p);
+            if (self->screen_ == AppScreen::setup) self->refresh_setup();
+        });
+    };
+    ctrl_.on_setup_done = [self](const std::string& id, const SetupResult& r) {
+        juce::MessageManager::callAsync([self, id, r] { if (self) self->setup_done(id, r); });
+    };
     ctrl_.on_terminated = [self](bool ok, const std::string& msg) {
         juce::MessageManager::callAsync([self, ok, m = u8(msg)] { if (self) self->separation_ended(ok, m); });
     };
@@ -123,7 +158,10 @@ MainContent::MainContent(AppController& ctrl)
     };
 
     ctrl_.install_balanced(); // activates a model that is already on this Mac
-    show(ctrl_.balanced_installed() ? AppScreen::setup : AppScreen::first_run);
+    bool any = ctrl_.balanced_installed();
+    if (!any)
+        for (auto& id : ctrl_.catalog().ids()) any = any || ctrl_.select_model(id);
+    show(any ? AppScreen::setup : AppScreen::first_run);
 }
 
 MainContent::~MainContent() {
@@ -146,6 +184,7 @@ juce::Component& MainContent::component(AppScreen s) {
 
 void MainContent::show(AppScreen s) {
     screen_ = s;
+    if (s != AppScreen::setup) dialog_.close(); // a running setup goes on
     if (s == AppScreen::setup) refresh_setup();
     if (s == AppScreen::stems) {
         stems_.set_folder(u8(ctrl_.review().destination), u8(ctrl_.paths().export_dir.string()));
@@ -161,6 +200,35 @@ void MainContent::show(AppScreen s) {
 void MainContent::resized() {
     for (auto s : kScreens)
         component(s).setBounds(getLocalBounds());
+    dialog_.setBounds(getLocalBounds());
+}
+
+// ---- models --------------------------------------------------------------------
+
+void MainContent::open_model(const std::string& id) {
+    if (ctrl_.select_model(id)) { refresh_setup(); return; }
+    const auto name = u8(AppController::model_name(id));
+    notice_ = {};
+    setup_.setEnabled(false); // keeps the keyboard and screen readers in the popup
+    if (ctrl_.setting_up()) { // one at a time: show the one that runs
+        dialog_model_ = ctrl_.setup_model_id();
+        dialog_.show_running(u8(AppController::model_name(dialog_model_)), ctrl_.setup_progress());
+        return;
+    }
+    dialog_model_ = id;
+    dialog_.show_requirements(name, ctrl_.model_plan(id), id == "stem-fission-v1-large");
+}
+
+void MainContent::setup_done(const std::string& id, const SetupResult& r) {
+    const auto name = u8(AppController::model_name(id));
+    if (dialog_.view() == ui::StemFissionDialog::View::running) {
+        if (r.ok) dialog_.show_ready(name);
+        else if (r.cancelled) dialog_.close();
+        else dialog_.show_failed(name, r);
+    } else {
+        notice_ = r.ok ? name + " is ready to use." : r.cancelled ? juce::String() : name + ": " + u8(r.message);
+    }
+    if (screen_ == AppScreen::setup) refresh_setup();
 }
 
 void MainContent::refresh_setup() {
@@ -173,6 +241,7 @@ void MainContent::refresh_setup() {
         ctrl_.set_destination(s.review.destination);
     }
     s.models = ctrl_.setup_model();
+    s.setup_percent = ui::setup_percent(ctrl_.setup_progress());
     s.has_result = ctrl_.has_stems();
     s.gpu_available = gpu_available_;
     s.use_gpu = ctrl_.device() == ComputeDevice::gpu;
@@ -238,7 +307,7 @@ void MainContent::imported(LocalImportResult& r) {
 }
 
 bool MainContent::isInterestedInFileDrag(const juce::StringArray& files) {
-    return files.size() == 1 && !busy() && importing_.isEmpty() && screen_ != AppScreen::closing;
+    return files.size() == 1 && !busy() && importing_.isEmpty() && !dialog_.isVisible() && screen_ != AppScreen::closing;
 }
 
 void MainContent::fileDragEnter(const juce::StringArray&, int, int) { setup_.set_drag_over(true); }
@@ -256,8 +325,8 @@ void MainContent::begin_separation() {
     notice_ = import_error_ = {};
     const auto& r = ctrl_.review();
     separating_.start(u8(r.source_name) + ", " + u8(r.duration_text()) + ". Splitting into " + juce::String(r.mode)
-                          + " parts with Balanced on the "
-                          + (ctrl_.device() == ComputeDevice::gpu ? "GPU." : "CPU."), ctrl_.has_stems());
+                          + " parts with " + u8(AppController::model_name(r.model_key)) + " on the "
+                          + (ctrl_.job_device() == ComputeDevice::gpu ? "GPU." : "CPU."), ctrl_.has_stems());
     show(AppScreen::separating);
     ctrl_.start_separation();
 }

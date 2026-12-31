@@ -33,7 +33,8 @@ Resolve only catalog-approved keys. The worker never accepts a URL or export pat
 
 `device` is optional: `"gpu"` or `"cpu"`, default `"cpu"`. Reject other values. An
 engine that cannot use the GPU, or loses it during a job, continues on the CPU, so a
-GPU problem never fails a job. `complete` then carries the device that finished the job.
+GPU problem never fails a job. The exception is Stem Fission running out of memory:
+it needs even more on the CPU, so it reports `RESOURCE_LIMIT`. `complete` then carries the device that finished the job.
 
 ### Stem Fission dispatch
 

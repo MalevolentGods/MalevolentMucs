@@ -3,6 +3,8 @@
 #ifndef MM_IMPORT_PROCESS_H
 #define MM_IMPORT_PROCESS_H
 
+#include "Platform/process.h" // path_utf8
+
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -26,8 +28,6 @@ struct ProcessResult {
 };
 
 ProcessResult run_process(const ProcessRequest& req);
-
-std::string path_utf8(const std::filesystem::path& p);
 
 } // namespace mm
 

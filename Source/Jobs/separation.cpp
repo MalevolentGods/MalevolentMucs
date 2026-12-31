@@ -44,7 +44,9 @@ constexpr std::chrono::milliseconds kCancelGrace{5000}; // contracts/worker.md
 enum class ReadStatus { line, timeout, eof };
 
 std::vector<std::string> worker_args(const SeparationRequest& req) {
-    return {"--protocol", "1", "--work", req.work_dir, "--model-root", req.model_root};
+    std::vector<std::string> args = req.worker_args;
+    args.insert(args.end(), {"--protocol", "1", "--work", req.work_dir, "--model-root", req.model_root});
+    return args;
 }
 
 // Splits the worker's output into lines.

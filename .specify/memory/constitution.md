@@ -1,6 +1,8 @@
 <!--
 Sync Impact Report
-Version change: 1.0.0 → 2.0.0 (removal of a mandatory prerequisite)
+Version change: 2.0.0 → 3.0.0 (2026-12-31: the maintainer allowed an optional Python
+installation for Stem Fission only, with its requirements shown when it is chosen)
+Earlier: 1.0.0 → 2.0.0 (removal of a mandatory prerequisite)
 Modified principle: IV. Authorized import and distribution → IV. Content rights and distribution
 Added or removed sections: none.
 Reason: The maintainer uses Malevolent Mucs for personal research and removed
@@ -20,7 +22,8 @@ Remove this temporary report after review and before committing.
 
 With a supported model installed, users MUST be able to import local audio or video,
 separate it on the CPU, audition the stems, and export them without network access,
-a DAW, a GPU, or a separately installed development environment. The application MUST
+a DAW, a GPU, or a separately installed development environment. Optional models may
+need more, under the conditions in Architecture and Dependencies. The application MUST
 keep media and inference on the user's machine. Network imports and model downloads
 MUST be user-initiated. Failure of either MUST leave installed models and local workflows
 usable. This keeps a recording session independent of external services.
@@ -80,7 +83,9 @@ protocol. The initial design uses files for samples and line-delimited JSON for 
 
 Evaluate demucs.cpp with four-source HTDemucs first. Python Demucs is the development
 reference. The shipped separation workflow MUST run without a Python or PyTorch
-installation. Backend and stack changes MUST document compatibility, performance,
+installation. Stem Fission is the one exception: it MAY use an optional, private Python
+installation. The app MUST state its requirements when the user chooses the model, install
+nothing before the user agrees, and keep every other feature working without it. Backend and stack changes MUST document compatibility, performance,
 packaging, and licensing effects. Builds MUST pin dependency revisions, record local
 patches, and avoid instruction sets specific to the build host.
 
@@ -120,4 +125,4 @@ ratification date and update the amendment date and version on adoption. Increme
 for incompatible changes or removal of a principle, MINOR for new principles or materially
 expanded guidance, and PATCH for clarifications that leave obligations unchanged.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-29
+**Version**: 3.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-31
