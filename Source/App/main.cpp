@@ -1,13 +1,5 @@
-// main.cpp - Malevolent Mucs JUCE application (T017 GUI host + wired workflow).
-//
-// Hosts the offline-capable desktop workflow (setup -> import -> review ->
-// separate -> export) via AppController + MainContent, driving the shared
-// mm_core and the vendored AGPLv3 JUCE 8.
-#include <juce_gui_basics/juce_gui_basics.h>
-
-#include "App/app_controller.h"
-#include "App/app_paths.h"
-#include "App/main_content.h"
+// main.cpp - Malevolent Mucs desktop app (T017).
+#include "App/main_window.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -22,47 +14,38 @@ mm::AppPaths prepare_paths() {
     std::error_code ec;
     std::filesystem::create_directories(p.cache_dir, ec);
     std::filesystem::create_directories(p.scratch_dir, ec);
+    mm::remove_stale_jobs(p.scratch_dir);
     return p;
 }
 
-} // namespace
-
-class MmApp final : public juce::JUCEApplication {
+class MucsApp final : public juce::JUCEApplication {
 public:
-    MmApp() = default;
     const juce::String getApplicationName() override { return "Malevolent Mucs"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
     void initialise(const juce::String&) override {
-        mainWindow.reset(new MainWindow("Malevolent Mucs"));
+        controller_ = std::make_unique<mm::AppController>();
+        controller_->set_paths(prepare_paths());
+        controller_->setup_catalog();
+        window_ = std::make_unique<mm::MainWindow>(*controller_);
+        window_->content().on_quit = [] { quit(); };
+        window_->setVisible(true);
     }
-    void shutdown() override { mainWindow = nullptr; }
-
-    class MainWindow final : public juce::DocumentWindow {
-    public:
-        explicit MainWindow(juce::String name)
-            : DocumentWindow(name, juce::Colours::darkgrey,
-                             DocumentWindow::allButtons) {
-            setUsingNativeTitleBar(true);
-            controller.set_paths(prepare_paths());
-            controller.setup_catalog();
-            content.reset(new mm::MainContent(controller));
-            setContentOwned(content.get(), true);
-            centreWithSize(720, 460);
-            setVisible(true);
-        }
-        void closeButtonPressed() override {
-            juce::JUCEApplication::getInstance()->systemRequestedQuit();
-        }
-
-    private:
-        mm::AppController controller;
-        std::unique_ptr<mm::MainContent> content;
-    };
+    void shutdown() override {
+        window_.reset();
+        controller_.reset(); // cancels and joins running jobs
+    }
+    // Closing during a job asks first (FR-007).
+    void systemRequestedQuit() override {
+        if (!window_ || window_->content().request_close()) quit();
+    }
 
 private:
-    std::unique_ptr<MainWindow> mainWindow;
+    std::unique_ptr<mm::AppController> controller_;
+    std::unique_ptr<mm::MainWindow> window_;
 };
 
-START_JUCE_APPLICATION(MmApp)
+} // namespace
+
+START_JUCE_APPLICATION(MucsApp)

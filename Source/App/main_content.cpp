@@ -1,229 +1,252 @@
 // main_content.cpp - desktop workflow host.
 #include "App/main_content.h"
 
-#include <juce_gui_basics/juce_gui_basics.h>
-
 namespace mm {
 
-MainContent::MainContent(AppController& ctrl) : ctrl_(ctrl) {
-    addAndMakeVisible(setupView_);
-    addAndMakeVisible(reviewView_);
-    addAndMakeVisible(importButton_);
-    addAndMakeVisible(dropHint_);
-    addAndMakeVisible(status_);
-    addAndMakeVisible(stage_);
-    addAndMakeVisible(cancelButton_);
-    addAndMakeVisible(resultMsg_);
-    addAndMakeVisible(exportStemsButton_);
-    addAndMakeVisible(exportMixButton_);
-    addAndMakeVisible(presetLabel_);
-    addAndMakeVisible(formatCombo_);
-    addAndMakeVisible(depthCombo_);
-    addAndMakeVisible(destEditor_);
-    addAndMakeVisible(auditionHint_);
+using ui::u8;
 
-    importButton_.setButtonText("Choose a local file...");
-    importButton_.onClick = [this] {
-        juce::FileChooser fc("Import audio or video",
-                             juce::File::getSpecialLocation(juce::File::userHomeDirectory),
-                             "*.wav;*.flac;*.mp3;*.mp4;*.mov;*.m4a");
-        if (fc.browseForFileToOpen()) handleImport(fc.getResult().getFullPathName());
+MainContent::MainContent(AppController& ctrl)
+    : ctrl_(ctrl), first_run_(u8(ctrl.paths().user_model_dir.string())), stems_(ctrl) {
+    for (auto s : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
+                   AppScreen::stems, AppScreen::exported, AppScreen::closing})
+        addChildComponent(component(s));
+
+    // ---- first run
+    first_run_.on_check = [this] {
+        const auto err = ctrl_.install_balanced();
+        first_run_.set_message(err.empty() ? juce::String() : u8(err));
+        if (err.empty()) show(AppScreen::setup);
     };
+    first_run_.on_later = [this] { ctrl_.defer_setup(); show(AppScreen::setup); };
 
-    dropHint_.setText("or drop a WAV / FLAC / MP3 / MP4 here",
-                      juce::dontSendNotification);
+    // ---- setup
+    setup_.on_choose = [this] { choose_file(); };
+    setup_.on_cancel_import = [this] { ctrl_.cancel_import(); };
+    setup_.on_separate = [this] { begin_separation(); };
+    setup_.on_back = [this] { show(AppScreen::stems); };
+    setup_.on_get_model = [this] { first_run_.set_message({}); show(AppScreen::first_run); };
+    setup_.on_parts = [this](int n) { ctrl_.set_mode(n); refresh_setup(); };
+    setup_.on_unlimited = [this](bool on) {
+        unlimited_ = on;
+        ctrl_.set_unlimited(on);
+        if (on && over_limit_path_.isNotEmpty()) import_file(over_limit_path_);
+        else refresh_setup();
+    };
+    setup_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); refresh_setup(); };
 
-    cancelButton_.setButtonText("Cancel");
-    cancelButton_.onClick = [this] {
+    // ---- job
+    separating_.on_cancel = [this] { separating_.set_cancelling(); ctrl_.cancel(); };
+    failed_.on_retry = [this] { begin_separation(); };
+    failed_.on_choose = [this] { show(AppScreen::setup); choose_file(); };
+    failed_.on_back = [this] { show(AppScreen::stems); };
+
+    // ---- stems and export
+    stems_.on_change_split = [this] { notice_ = {}; show(AppScreen::setup); };
+    stems_.on_new_recording = [this] {
+        ctrl_.clear_recording();
+        notice_ = import_error_ = over_limit_path_ = {};
+        show(AppScreen::setup);
+    };
+    stems_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); };
+    stems_.on_export = [this](OutputKind kind, std::vector<std::string> labels) {
+        stems_.set_export_error({});
+        ctrl_.start_export(ctrl_.make_export(kind, std::move(labels), ctrl_.review().destination));
+        stems_.set_exporting(true);
+    };
+    stems_.on_cancel_export = [this] { ctrl_.cancel_export(); };
+    exported_.on_reveal = [this] { juce::File(u8(exported_folder_)).revealToUser(); };
+    exported_.on_back = [this] { show(AppScreen::stems); };
+
+    // ---- closing
+    closing_.on_stay = [this] { show(before_closing_); };
+    closing_.on_stop = [this] {
+        stopping_ = true;
+        closing_.set_stopping();
         ctrl_.cancel();
-        cancelButton_.setEnabled(false);
-        stage_.setText("Cancelling...", juce::dontSendNotification);
+        ctrl_.cancel_export();
+        if (!busy() && on_quit) on_quit();
     };
 
-    exportStemsButton_.setButtonText("Export Stems");
-    exportStemsButton_.onClick = [this] {
-        std::string err = ctrl_.export_stems(destEditor_.getText().toStdString());
-        resultMsg_.setText(err.empty() ? ("Published: " + ctrl_.last_published()) : err,
-                           juce::dontSendNotification);
-    };
-    exportMixButton_.setButtonText("Export Mix");
-    exportMixButton_.onClick = [this] {
-        std::string err = ctrl_.export_mix(destEditor_.getText().toStdString());
-        resultMsg_.setText(err.empty() ? ("Published: " + ctrl_.last_published()) : err,
-                           juce::dontSendNotification);
-    };
-
-    reviewView_.on_start([this] {
-        ctrl_.set_destination(reviewView_.destination_text());
-        beginSeparation();
-    });
-
-    setupView_.set_model(ctrl_.setup_model());
-    setupView_.on_install([this](const std::string&) {
-        std::string err = ctrl_.install_balanced();
-        if (!err.empty()) status_.setText(err, juce::dontSendNotification);
-        goToImport();
-    });
-    setupView_.on_later([this] { ctrl_.defer_setup(); goToImport(); });
-
-    formatCombo_.addItem("WAV", 1);
-    formatCombo_.addItem("FLAC", 2);
-    depthCombo_.addItem("16-bit int", 1);
-    depthCombo_.addItem("24-bit int", 2);
-    depthCombo_.addItem("32-bit float", 3);
-    formatCombo_.setSelectedId(1, juce::dontSendNotification);
-    depthCombo_.setSelectedId(2, juce::dontSendNotification);
-    refreshSettingsControls();
-    formatCombo_.onChange = [this] { refreshSettingsControls(); };
-    depthCombo_.onChange  = [this] { refreshSettingsControls(); };
-
-    // Async callbacks: bounce onto the message thread. The window may be closed
-    // before a queued callback runs, so hold it weakly.
+    // The window may be closed before a queued callback runs: hold it weakly.
     juce::Component::SafePointer<MainContent> self(this);
+    ctrl_.on_imported = [self](std::shared_ptr<LocalImportResult> r) {
+        juce::MessageManager::callAsync([self, r] { if (self) self->imported(*r); });
+    };
     ctrl_.on_progress = [self](const AppProgress& p) {
         juce::MessageManager::callAsync([self, p] {
-            if (self && self->screen_ == AppScreen::separating && self->cancelButton_.isEnabled())
-                self->stage_.setText("Stage: " + juce::String(p.stage) + "   " +
-                               juce::String(p.total ? (int)(100 * p.done / p.total) : 0) + "%",
-                               juce::dontSendNotification);
+            if (!self || !self->ctrl_.separating()) return;
+            self->separating_.set_progress(p);
+            self->closing_.set_percent(p.stage == "load" ? 0 : p.percent());
         });
     };
     ctrl_.on_terminated = [self](bool ok, const std::string& msg) {
-        juce::MessageManager::callAsync([self, ok, msg] {
-            if (!self) return;
-            self->screen_ = ok ? AppScreen::result : AppScreen::review;
-            self->status_.setText(msg, juce::dontSendNotification);
-            self->refreshForScreen();
-        });
+        juce::MessageManager::callAsync([self, ok, m = u8(msg)] { if (self) self->separation_ended(ok, m); });
+    };
+    ctrl_.on_exported = [self](const ExportOutcome& o) {
+        juce::MessageManager::callAsync([self, o] { if (self) self->export_ended(o); });
     };
 
-    if (ctrl_.balanced_installed()) screen_ = AppScreen::import;
-    else screen_ = AppScreen::setup;
-    refreshForScreen();
+    ctrl_.install_balanced(); // activates a model that is already on this Mac
+    show(ctrl_.balanced_installed() ? AppScreen::setup : AppScreen::first_run);
 }
 
-MainContent::~MainContent() = default;
+MainContent::~MainContent() {
+    ctrl_.on_imported = nullptr;
+}
+
+juce::Component& MainContent::component(AppScreen s) {
+    switch (s) {
+        case AppScreen::first_run:  return first_run_;
+        case AppScreen::separating: return separating_;
+        case AppScreen::failed:     return failed_;
+        case AppScreen::stems:      return stems_;
+        case AppScreen::exported:   return exported_;
+        case AppScreen::closing:    return closing_;
+        case AppScreen::setup:      break;
+    }
+    return setup_;
+}
+
+void MainContent::show(AppScreen s) {
+    screen_ = s;
+    if (s == AppScreen::setup) refresh_setup();
+    if (s == AppScreen::stems) {
+        stems_.set_folder(u8(ctrl_.review().destination), u8(ctrl_.paths().export_dir.string()));
+        stems_.set_result(ctrl_.result());
+        stems_.set_exporting(ctrl_.exporting());
+    } else {
+        stems_.pause();
+    }
+    for (auto other : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
+                       AppScreen::stems, AppScreen::exported, AppScreen::closing})
+        component(other).setVisible(other == s);
+}
+
+void MainContent::resized() {
+    for (auto s : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
+                   AppScreen::stems, AppScreen::exported, AppScreen::closing})
+        component(s).setBounds(getLocalBounds());
+}
+
+void MainContent::refresh_setup() {
+    ui::SetupState s;
+    s.review = ctrl_.review();
+    s.review.unlimited = unlimited_;
+    s.review.default_destination = ctrl_.paths().export_dir.string();
+    if (s.review.destination.empty()) {
+        s.review.destination = s.review.default_destination;
+        ctrl_.set_destination(s.review.destination);
+    }
+    s.models = ctrl_.setup_model();
+    s.has_result = ctrl_.has_stems();
+    s.importing = importing_;
+    s.import_error = import_error_;
+    s.notice = notice_;
+    setup_.set_state(s);
+}
+
+// ---- import ------------------------------------------------------------------
+
+void MainContent::choose_file() {
+    chooser_ = std::make_unique<juce::FileChooser>(
+        "Choose a recording", juce::File::getSpecialLocation(juce::File::userMusicDirectory), "*.wav;*.flac;*.mp3;*.mp4;*.m4a;*.mov");
+    juce::Component::SafePointer<MainContent> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self](const juce::FileChooser& fc) {
+                              if (self && fc.getResult() != juce::File()) self->import_file(fc.getResult().getFullPathName());
+                          });
+}
+
+void MainContent::import_file(const juce::String& path) {
+    if (busy() || importing_.isNotEmpty()) return;
+    importing_ = juce::File(path).getFileName();
+    import_error_ = notice_ = {};
+    over_limit_path_ = path; // cleared unless the limit stops it
+    show(AppScreen::setup);
+    ctrl_.start_import(path.toStdString(), unlimited_);
+}
+
+void MainContent::imported(LocalImportResult& r) {
+    const auto name = importing_;
+    importing_ = {};
+    if (r.state != LocalImportState::over_default_limit) over_limit_path_ = {};
+    if (r.ok) {
+        ctrl_.accept_import(std::move(r), unlimited_);
+    } else if (r.state == LocalImportState::over_default_limit) {
+        import_error_ = name + " lasts " + u8(duration_text(r.decoded_frames.value_or(0), r.sample_rate.value_or(0)))
+                      + ". Tick " + u8("“Allow recordings over 120 minutes”") + " to use it.";
+    } else if (r.state != LocalImportState::cancelled) {
+        // The part in brackets is the decoder's own wording.
+        import_error_ = name + ": " + u8(r.reason).upToFirstOccurrenceOf(" (", false, false);
+    }
+    if (screen_ == AppScreen::setup) refresh_setup();
+}
 
 bool MainContent::isInterestedInFileDrag(const juce::StringArray& files) {
-    return files.size() == 1;
+    return files.size() == 1 && !busy() && importing_.isEmpty() && screen_ != AppScreen::closing;
 }
-void MainContent::fileDragEnter(const juce::StringArray&, int, int) {}
-void MainContent::fileDragExit(const juce::StringArray&) {}
+
+void MainContent::fileDragEnter(const juce::StringArray&, int, int) { setup_.set_drag_over(true); }
+void MainContent::fileDragExit(const juce::StringArray&) { setup_.set_drag_over(false); }
+
 void MainContent::filesDropped(const juce::StringArray& files, int, int) {
-    if (!files.isEmpty()) handleImport(files[0]);
+    setup_.set_drag_over(false);
+    import_file(files[0]);
 }
 
-void MainContent::handleImport(const juce::String& path) {
-    std::string err = ctrl_.import_local(path.toStdString(), false);
-    if (!err.empty()) {
-        status_.setText(err, juce::dontSendNotification);
-        return;
-    }
-    status_.setText("", juce::dontSendNotification);
-    reviewView_.set_model(ctrl_.review());
-    screen_ = AppScreen::review;
-    refreshForScreen();
-}
+// ---- separation --------------------------------------------------------------
 
-void MainContent::beginSeparation() {
-    status_.setText("Starting separation...", juce::dontSendNotification);
-    stage_.setText("Preparing...", juce::dontSendNotification);
-    cancelButton_.setEnabled(true);
-    resultMsg_.setText("", juce::dontSendNotification);
-    screen_ = AppScreen::separating;
-    refreshForScreen();
+void MainContent::begin_separation() {
+    if (busy() || !ctrl_.has_recording()) return;
+    notice_ = import_error_ = {};
+    const auto& r = ctrl_.review();
+    separating_.start(u8(r.source_name) + ", " + u8(r.duration_text()) + ". Splitting into " + juce::String(r.mode)
+                          + " parts with Balanced.", ctrl_.has_stems());
+    show(AppScreen::separating);
     ctrl_.start_separation();
 }
 
-void MainContent::goToImport() { screen_ = AppScreen::import; refreshForScreen(); }
-
-ExportSettings MainContent::uiSettings() const {
-    ExportSettings s;
-    s.format = formatCombo_.getSelectedId() == 2 ? ExportFormat::flac : ExportFormat::wav;
-    s.source_rate = ctrl_.review().sample_rate;
-    s.target_rate = std::nullopt; // Match Source
-    switch (depthCombo_.getSelectedId()) {
-        case 1: s.depth = ExportDepth::bit16; break;
-        case 3: s.depth = ExportDepth::bit32_float; break;
-        default: s.depth = ExportDepth::bit24; break;
+void MainContent::separation_ended(bool ok, const juce::String& message) {
+    if (stopping_) { if (on_quit) on_quit(); return; }
+    if (ok) { show(AppScreen::stems); return; }
+    if (ctrl_.last_outcome() == JobOutcome::cancelled) {
+        notice_ = "Cancelled. Nothing was saved from that attempt.";
+        show(AppScreen::setup);
+        return;
     }
-    return s;
+    failed_.set_failure(ctrl_.last_progress(), message, ctrl_.has_stems());
+    show(AppScreen::failed);
 }
 
-void MainContent::refreshSettingsControls() {
-    bool flac = formatCombo_.getSelectedId() == 2;
-    if (flac && depthCombo_.getSelectedId() == 3)
-        depthCombo_.setSelectedId(2); // FLAC cannot carry 32-bit float
-    ctrl_.set_settings(uiSettings());
-}
+// ---- export ------------------------------------------------------------------
 
-void MainContent::refreshForScreen() {
-    const bool showSetup  = (screen_ == AppScreen::setup);
-    const bool showReview = (screen_ == AppScreen::review);
-    const bool showImport = (screen_ == AppScreen::import);
-    const bool showSep    = (screen_ == AppScreen::separating);
-    const bool showResult = (screen_ == AppScreen::result);
-
-    setupView_.setVisible(showSetup);
-    reviewView_.setVisible(showReview);
-    importButton_.setVisible(showImport);
-    dropHint_.setVisible(showImport);
-    stage_.setVisible(showSep);
-    cancelButton_.setVisible(showSep);
-    resultMsg_.setVisible(showResult);
-    exportStemsButton_.setVisible(showResult);
-    exportMixButton_.setVisible(showResult);
-    presetLabel_.setVisible(showResult);
-    formatCombo_.setVisible(showResult);
-    depthCombo_.setVisible(showResult);
-    destEditor_.setVisible(showResult);
-    auditionHint_.setVisible(showResult);
-    status_.setVisible(showImport || showReview || showResult || showSep);
-
-    if (showResult) {
-        destEditor_.setText(ctrl_.review().destination, juce::dontSendNotification);
-        auditionHint_.setText("Raw stems export is independent of mixer state "
-                              "(FR-010/FR-011). Mixer controls are a later screen.",
-                              juce::dontSendNotification);
+void MainContent::export_ended(const ExportOutcome& o) {
+    if (stopping_) { if (on_quit) on_quit(); return; }
+    stems_.set_exporting(false);
+    if (o.ok) {
+        exported_folder_ = o.folder;
+        exported_.set_outcome(o);
+        show(AppScreen::exported);
+        return;
     }
-    resizeForScreen();
+    stems_.set_export_error(u8(o.error));
+    show(AppScreen::stems);
 }
 
-void MainContent::resizeForScreen() {
-    auto b = getLocalBounds();
-    status_.setBounds(b.removeFromBottom(44).reduced(12, 0));
-    auto r = b.reduced(12);
-    auto row = [&](int h) { auto rr = juce::Rectangle<int>(r.getX(), r.getY(), r.getWidth(), h);
-                            r.removeFromTop(h + 6); return rr; };
+// ---- closing -----------------------------------------------------------------
 
-    switch (screen_) {
-        case AppScreen::setup:     setupView_.setBounds(b); return;
-        case AppScreen::review:    reviewView_.setBounds(b); return;
-        case AppScreen::separating:
-            stage_.setBounds(row(24));
-            cancelButton_.setBounds(row(26));
-            return;
-        case AppScreen::import:
-            importButton_.setBounds(row(30));
-            dropHint_.setBounds(row(22));
-            return;
-        case AppScreen::result:
-            resultMsg_.setBounds(row(60));
-            exportStemsButton_.setBounds(row(28));
-            exportMixButton_.setBounds(row(28));
-            presetLabel_.setBounds(row(18));
-            formatCombo_.setBounds(row(24));
-            depthCombo_.setBounds(row(24));
-            destEditor_.setBounds(row(26));
-            auditionHint_.setBounds(row(40));
-            return;
+bool MainContent::request_close() {
+    if (!busy()) return true;
+    if (screen_ != AppScreen::closing) {
+        before_closing_ = screen_;
+        const bool exporting = ctrl_.exporting();
+        closing_.set_job(exporting ? juce::String("Closing now stops the export. Nothing from it is kept.")
+                                   : "Closing now stops the separation of " + u8(ctrl_.review().source_name)
+                                         + ". Nothing from this attempt is kept.",
+                         !exporting);
+        show(AppScreen::closing);
     }
+    return false;
 }
-
-void MainContent::paint(juce::Graphics& g) {
-    g.fillAll(juce::Colours::darkgrey);
-}
-
-void MainContent::resized() { resizeForScreen(); }
 
 } // namespace mm

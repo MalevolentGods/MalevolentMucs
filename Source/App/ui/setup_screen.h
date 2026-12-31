@@ -1,0 +1,73 @@
+// setup_screen.h - import and review (FR-002..FR-005, desktop.md Setup).
+#ifndef MM_APP_UI_SETUP_SCREEN_H
+#define MM_APP_UI_SETUP_SCREEN_H
+
+#include "App/models.h"
+#include "App/ui/monster.h"
+#include "App/ui/widgets.h"
+
+namespace mm::ui {
+
+// What the setup screen shows. The host rebuilds it after every change.
+struct SetupState {
+    ReviewModel review;
+    SetupModel models;
+    bool has_result = false;      // offers the way back to the last stems
+    juce::String importing;       // file being read, or empty
+    juce::String import_error;    // shown in the monster's mouth
+    juce::String notice;          // shown above the Separate button
+};
+
+class ModelCard;
+
+class SetupScreen final : public juce::Component {
+public:
+    SetupScreen();
+    ~SetupScreen() override;
+    void set_state(const SetupState& s);
+    void set_drag_over(bool over);
+
+    std::function<void()> on_choose, on_cancel_import, on_separate, on_back, on_get_model;
+    std::function<void(int)> on_parts;
+    std::function<void(bool)> on_unlimited;
+    std::function<void(const juce::String&)> on_folder;
+
+    void resized() override;
+    void paint(juce::Graphics&) override;
+
+private:
+    void refresh();
+    int left_width() const;
+
+    SetupState s_;
+    bool drag_over_ = false;
+
+    TextBlock title_;
+    PillButton back_;
+    Monster monster_{Mood::open};
+    TextBlock file_, info_, hint_;
+    PillButton choose_;
+
+    TextBlock youtube_title_;
+    juce::TextEditor youtube_link_;
+    PillButton youtube_import_;
+    CheckBox youtube_rights_;
+    TextBlock youtube_note_;
+
+    TextBlock model_title_;
+    juce::OwnedArray<ModelCard> cards_;
+    juce::String shown_models_;
+    TextBlock split_title_;
+    Segmented parts_;
+    juce::OwnedArray<TextBlock> part_names_;
+    TextBlock bleed_note_;
+    TextBlock folder_label_;
+    FolderButton folder_;
+    CheckBox unlimited_;
+    TextBlock notice_;
+    PillButton separate_;
+};
+
+} // namespace mm::ui
+
+#endif // MM_APP_UI_SETUP_SCREEN_H

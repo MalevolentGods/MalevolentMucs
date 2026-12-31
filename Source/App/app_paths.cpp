@@ -34,6 +34,7 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
 
     const fs::path user_models =
         home / "Library" / "Application Support" / "Malevolent Mucs" / "models" / "balanced";
+    p.user_model_dir = user_models;
     const char* model = std::getenv("MM_MODEL_ROOT");
     if (model && *model) {
         p.model_root = model;

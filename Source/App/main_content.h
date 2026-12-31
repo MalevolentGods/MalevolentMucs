@@ -1,76 +1,73 @@
-// main_content.h - desktop workflow host (wires AppController to JUCE views).
-//
-// Drives the offline path end-to-end using the non-UI AppController:
-//   first-run setup (SetupView) -> local import (picker/drop) -> ReviewView ->
-//   separation (background) -> audition (mixer) -> export (stems/mix).
-// All controller callbacks are bounced onto the message thread so the UI stays
-// responsive while mm-worker runs (constitution III).
+// main_content.h - desktop workflow host: owns the screens and connects them to
+// the non-UI AppController. Controller callbacks arrive on worker threads and
+// are bounced onto the message thread (constitution III).
 #ifndef MM_APP_MAIN_CONTENT_H
 #define MM_APP_MAIN_CONTENT_H
 
 #include "App/app_controller.h"
-#include "App/review_view.h"
-#include "App/setup_view.h"
+#include "App/ui/panel_screens.h"
+#include "App/ui/setup_screen.h"
+#include "App/ui/stems_screen.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace mm {
 
-enum class AppScreen { setup, import, review, separating, result };
+enum class AppScreen { first_run, setup, separating, failed, stems, exported, closing };
 
 class MainContent final : public juce::Component,
                           public juce::FileDragAndDropTarget {
 public:
+    static constexpr int kMinWidth = 1120, kMinHeight = 692;
+
     explicit MainContent(AppController& ctrl);
     ~MainContent() override;
 
-    // JUCE
-    void resized() override;
-    void paint(juce::Graphics& g) override;
+    // True when the app may quit now. Otherwise shows the closing screen;
+    // on_quit follows once the user stops the job.
+    bool request_close();
+    std::function<void()> on_quit;
 
-    // Drag-and-drop local import (desktop.md: accept one file by drop).
+    AppScreen screen() const { return screen_; }
+    void show(AppScreen s);
+    void import_file(const juce::String& path);
+
+    void resized() override;
+
+    // Accept one file by drop (desktop.md).
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
     void fileDragEnter(const juce::StringArray&, int, int) override;
     void fileDragExit(const juce::StringArray&) override;
     void filesDropped(const juce::StringArray& files, int, int) override;
 
 private:
+    juce::Component& component(AppScreen s);
+    bool busy() const { return ctrl_.separating() || ctrl_.exporting(); }
+    void refresh_setup();
+    void choose_file();
+    void imported(LocalImportResult& r);
+    void begin_separation();
+    void separation_ended(bool ok, const juce::String& message);
+    void export_ended(const ExportOutcome& o);
+
     AppController& ctrl_;
     AppScreen screen_ = AppScreen::setup;
 
-    // Views
-    SetupView setupView_;
-    ReviewView reviewView_;
+    ui::FirstRunScreen first_run_;
+    ui::SetupScreen setup_;
+    ui::SeparatingScreen separating_;
+    ui::FailedScreen failed_;
+    ui::StemsScreen stems_;
+    ui::ExportedScreen exported_;
+    ui::CloseScreen closing_;
 
-    // Import banner
-    juce::TextButton importButton_;
-    juce::Label dropHint_;
-    juce::Label status_;
-
-    // Separation progress UI
-    juce::Label stage_;
-    juce::TextButton cancelButton_;
-
-    // Result / audition
-    juce::Label resultMsg_;
-    juce::TextButton exportStemsButton_;
-    juce::TextButton exportMixButton_;
-    juce::Label presetLabel_;
-    juce::ComboBox formatCombo_;
-    juce::ComboBox depthCombo_;
-    juce::TextEditor destEditor_;
-    juce::Label auditionHint_;
-
-    void resizeForScreen();
-    void refreshForScreen();
-    void handleImport(const juce::String& path);
-    void beginSeparation();
-    void goToImport();
-
-    // Sorted refresh of audition mixer gains change -> nothing interactive here;
-    // mixer interaction is text-editable below (kept simple).
-    void refreshSettingsControls();
-    ExportSettings uiSettings() const;
+    AppScreen before_closing_ = AppScreen::setup;
+    bool stopping_ = false;
+    juce::String importing_, import_error_, notice_;
+    juce::String over_limit_path_; // retried when the limit is lifted
+    bool unlimited_ = false;
+    std::string exported_folder_;
+    std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 } // namespace mm

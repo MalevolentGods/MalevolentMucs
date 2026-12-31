@@ -18,6 +18,8 @@ All code components below are vendored/dynamic-linked in the shipped app.
 | demucs.cpp | 4edae49 | github.com/sevagh/demucs.cpp | MIT (Code) — copyright (c) 2023 Sevag H | Redistribute the MIT notice text; code-only (weights separate). |
 | FFmpeg | 7.1 (built) | ffmpeg.org | **LGPL-2.1-or-later** (our build: GPL/nonfree disabled, network protocols off) — **dynamic-link only, NOT static** | Dynamic-link the libs (done via dylib/so); `COPYING.LGPLv2.1`/`COPYING.LGPLv3` in `cmake/deps/ffmpeg/`; no GPL components linked. |
 | JUCE | 8.0.3 (git tag) | juce-framework/JUCE | **AGPL-3.0** (selected, maintainer-approved 2026-12-30); commercial EULA documented as alternative | Distribute the complete corresponding source to recipients; include the AGPL notice in the app About; not GPL/MIT. |
+| Dela Gothic One (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/delagothicone) | **OFL-1.1**, no Reserved Font Name | Embedded unmodified in the app with its licence, `Source/App/assets/fonts/DelaGothicOne-OFL.txt`. Not to be sold by itself. |
+| Familjen Grotesk (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/familjengrotesk) | **OFL-1.1**, no Reserved Font Name | Embedded with its licence, `Source/App/assets/fonts/FamiljenGrotesk-OFL.txt`. **Modified**: static 400, 600 and 700 weights instanced from the variable font with fontTools 4.60.1. Not to be sold by itself. |
 | libcurl (system) | 8.7.1 | Apple SDK (curl) | **curl license** (permissive, MIT-style + special redistribution clause); underlying OpenSSL/other vary by OS | Include the curl COPYING notice if redistributed; used for YouTube HTTPS (gated — see note). |
 | (BLAS) Accelerate (macOS) | OS-provided | Apple | System framework; no separate bundling | None beyond OS terms. |
 
