@@ -42,6 +42,10 @@ another system and run them on Windows, as was done for the first build.
 - Separation runs on the CPU. On a Ryzen 7 7800X3D one 7.8 s window takes about
   17 s, so a recording takes about three times its length.
 
+- Stem Fission uses an NVIDIA card when the check during setup finds one that works,
+  and the CPU otherwise. The app shows no GPU choice on Windows. Its setup is tested
+  there with stand-ins only; the real downloads and a real split are still to be tried.
+
 ## Testing over SSH
 
 An SSH session has no monitor, and JUCE 8.0.3 crashes there when it opens a
