@@ -85,8 +85,12 @@ int main() {
     c.set_mode(4);
     CHECK(c.review().mode == 4 && c.review().expected_parts.size() == 4);
     CHECK(c.select_model("demucs-extended") && c.review().mode == 6);
+    // The GPU is used as chosen, except on Windows before GPU support is set up.
     c.set_device(ComputeDevice::gpu);
+    c.set_gpu_host({HostOs::macos, "15.2", true, 0, 0, true, {}});
     CHECK(c.job_device() == ComputeDevice::gpu);
+    c.set_gpu_host({HostOs::windows, "11", true, 0, 0, true, {}});
+    CHECK(c.job_device() == ComputeDevice::cpu);
     CHECK(c.remove_model("demucs-extended").empty() && !fs::exists(tmp / "models" / "demucs-extended"));
     CHECK(c.selected_model() == "balanced" && c.review().mode == 4);
 

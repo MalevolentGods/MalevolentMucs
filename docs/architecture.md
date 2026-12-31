@@ -80,6 +80,11 @@ document records the implemented structure as of this build.
   prepares the shaders. Peak memory was 0.8 GB (3.6 GB on the CPU). GPU and CPU stems
   differ by less than 2e-5 of full scale. Other Macs are not measured.
 
+## GPU support on Windows (added 2026-12-31)
+
+An optional private PyTorch runs the Demucs models on a graphics card, with the app
+falling back to the built-in engine when it fails. See [windows.md](windows.md).
+
 ## Worker dispatch (fully wired 2026-12-29)
 
 - `mm-worker` now parses protocol v1 `start` requests (strict NDJSON with

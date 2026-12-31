@@ -1,16 +1,13 @@
 <!--
 Sync Impact Report
-Version change: 2.0.0 → 3.0.0 (2026-12-31: the maintainer allowed an optional Python
-installation for Stem Fission only, with its requirements shown when it is chosen)
-Earlier: 1.0.0 → 2.0.0 (removal of a mandatory prerequisite)
-Modified principle: IV. Authorized import and distribution → IV. Content rights and distribution
+Version change: 3.0.0 → 3.1.0 (2026-12-31: the optional Python installation now also
+covers graphics card splitting with the Demucs models on Windows)
+Earlier: 2.0.0 → 3.0.0 (Python allowed for Stem Fission only)
+Modified sections: Architecture and Dependencies.
 Added or removed sections: none.
-Reason: The maintainer uses Malevolent Mucs for personal research and removed
-the internal requirement to document platform authorization for YouTube import.
-Migration: Remove provider approval checks from planning, setup and qualification.
-Keep per-video rights confirmation, signed-out access limits and live trials.
-Affected documents: proposal, specification, plan, research, data model, desktop
-and acquisition contracts, and quickstart.
+Reason: The built-in engine has no GPU path on Windows. The maintainer asked for an
+optional install of GPU-enabled PyTorch, managed like Stem Fission's.
+Migration: None. CPU splitting still runs without Python.
 Deferred TODOs: none.
 Remove this temporary report after review and before committing.
 -->
@@ -83,9 +80,11 @@ protocol. The initial design uses files for samples and line-delimited JSON for 
 
 Evaluate demucs.cpp with four-source HTDemucs first. Python Demucs is the development
 reference. The shipped separation workflow MUST run without a Python or PyTorch
-installation. Stem Fission is the one exception: it MAY use an optional, private Python
-installation. The app MUST state its requirements when the user chooses the model, install
-nothing before the user agrees, and keep every other feature working without it. Backend and stack changes MUST document compatibility, performance,
+installation. There are two exceptions, each an optional, private Python installation:
+Stem Fission, and GPU support for the Demucs models on Windows. The app MUST state the
+requirements when the user asks for either, install nothing before the user agrees, and
+keep every other feature working without it. CPU separation MUST stay available, and
+MUST take over when a graphics card fails. Backend and stack changes MUST document compatibility, performance,
 packaging, and licensing effects. Builds MUST pin dependency revisions, record local
 patches, and avoid instruction sets specific to the build host.
 
@@ -125,4 +124,4 @@ ratification date and update the amendment date and version on adoption. Increme
 for incompatible changes or removal of a principle, MINOR for new principles or materially
 expanded guidance, and PATCH for clarifications that leave obligations unchanged.
 
-**Version**: 3.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-31
+**Version**: 3.1.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-31

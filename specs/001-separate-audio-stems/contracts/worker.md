@@ -37,6 +37,11 @@ engine that cannot use the GPU, or loses it during a job, continues on the CPU, 
 GPU problem never fails a job. The exception is Stem Fission running out of memory:
 it needs even more on the CPU, so it reports `RESOURCE_LIMIT`. `complete` then carries the device that finished the job.
 
+On Windows the built-in engine has no GPU path. With GPU support installed, a `"gpu"`
+request for a Demucs model goes to `demucs_gpu_worker.py`, which speaks this protocol
+and has no CPU path of its own. When it ends any other way than `complete` or a
+cancel, a crash included, the host sends the job to `mm-worker` with `"cpu"`.
+
 ### Stem Fission dispatch
 
 ```json

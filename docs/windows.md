@@ -46,8 +46,39 @@ another system and run them on Windows, as was done for the first build.
   Fast takes 0.41 times the length, Extended 0.63 and High quality 2.4, each with
   14 to 16 GB at eight windows.
 - Stem Fission uses an NVIDIA card when the check during setup finds one that works,
-  and the CPU otherwise. The app shows no GPU choice on Windows. The real
+  and the CPU otherwise. The real
   setup took under two minutes. Without an NVIDIA card, Small needed 64 s for a 9 s clip.
+
+## GPU support for the Demucs models
+
+The built-in engine has no GPU path on Windows. Choosing GPU under "Run on" offers to
+get a private PyTorch, and nothing is installed before the user agrees
+(`Source/Models/gpu_support.cpp`, `Worker/demucs_gpu_worker.py`). It reads the same
+`.ggml` weights as the engine, so there is nothing to convert or download twice.
+
+| Card | PyTorch | Where | Needs |
+|------|---------|-------|-------|
+| AMD, the cards on AMD's list | 2.9.1 + ROCm 7.2.1, from repo.radeon.com | `graphics-amd` | Windows 11, driver 26.2.2 |
+| NVIDIA RTX or GTX 16 | 2.16.0 + CUDA 13.2 | shared with Stem Fission | driver 580 |
+| Intel Arc | 2.16.0 + XPU | shared with Stem Fission | Windows 11 |
+
+AMD has its own folder, because Stem Fission pins PyTorch 2.16. NVIDIA and Intel are
+**untested**: there was no such card. torch-directml is not used.
+
+If the card worker fails or crashes, the engine splits on the CPU and the result says
+the GPU failed. A worker that hangs is not detected: Cancel stops it.
+
+On 2026-12-31, on a Radeon RX 7900 XTX with driver 26.8.1, Balanced split 4 minutes in
+6.6 s (160 s on the CPU). PyTorch's own memory peaked under 1 GB. On the first use of
+a model AMD's library compiles for it: Fast took 35 s the first time and 8 s after.
+
+**Crashes.** Three of the first runs after installing by hand died with an access
+violation inside AMD's `amdhip64_7.dll` (all at offset 0x477a50, reading address
+0x390, while the model was moved to the card). Some 26 later runs did not. The cause
+is inside AMD's library and is not known. The setup check tries twice for this reason.
+
+`mm_gpu_live` (see `Tools/gpu_live.cpp`) splits with every Demucs model through the
+app's code.
 
 ## Testing over SSH
 
