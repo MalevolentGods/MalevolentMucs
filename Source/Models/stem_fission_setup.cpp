@@ -147,6 +147,11 @@ HostSystem detect_host(const fs::path& root) {
         const long n = std::wcstol(build, nullptr, 10);
         h.os_version = n >= 22000 ? "11" : n >= 17763 ? "10" : "8";
     }
+    // The newest of the runtime files that PyTorch loads.
+    wchar_t dir[MAX_PATH];
+    const UINT n = ::GetSystemDirectoryW(dir, MAX_PATH);
+    std::error_code found;
+    h.has_vc_runtime = fs::exists(fs::path(std::wstring(dir, n)) / "msvcp140_atomic_wait.dll", found);
 #endif
     // The folder may not exist yet: ask about the nearest one that does.
     std::error_code ec;
@@ -226,7 +231,7 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
     bool ok = true;
     auto add = [&](State s, std::string label, std::string text) {
         if (s == State::problem) ok = false;
-        p.checks.push_back({s, std::move(label), std::move(text)});
+        p.checks.push_back({s, std::move(label), std::move(text), {}});
     };
 
     const bool version_ok = windows ? major(h.os_version) >= 10 : h.os == HostOs::macos && major(h.os_version) >= 14;
@@ -236,8 +241,16 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
 
     add(State::ok, "Python", runtime ? "Already set up." : "Python 3.12 and PyTorch, added for you in the app’s own folder.");
 
+    if (windows && !h.has_vc_runtime) {
+        add(State::problem, "Visual C++", "PyTorch needs Microsoft’s free Visual C++ runtime. Install it, then open this again.");
+        p.checks.back().link = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+    } else if (windows) {
+        add(State::ok, "Visual C++", "Microsoft’s Visual C++ runtime. This PC has it.");
+    }
+
     std::string download = gb(p.download_bytes) + " from GitHub, PyPI and Hugging Face. No account needed.";
-    if (windows && !runtime) download += " An NVIDIA card adds a few GB.";
+    if (windows && !runtime)
+        download = gb(p.download_bytes) + " from GitHub, PyPI, pytorch.org and Hugging Face, plus a few GB with an NVIDIA card. No account needed.";
     add(State::ok, "Download", download);
 
     add(h.free_disk_bytes >= p.disk_bytes ? State::ok : State::problem, "Disk space",

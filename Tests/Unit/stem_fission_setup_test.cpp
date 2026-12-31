@@ -23,7 +23,7 @@ std::string get(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-HostSystem mac(std::uint64_t memory_gib = 64) { return {HostOs::macos, "15.2", true, memory_gib << 30, 500000000000ULL}; }
+HostSystem mac(std::uint64_t memory_gib = 64) { return {HostOs::macos, "15.2", true, memory_gib << 30, 500000000000ULL, true}; }
 const SetupCheck* row(const SetupPlan& p, const std::string& label) {
     for (auto& c : p.checks) if (c.label == label) return &c;
     return nullptr;
@@ -91,10 +91,13 @@ int main() {
     p = setup.plan(large, mac(8)); // little memory is a warning, not a refusal
     CHECK(p.can_install && row(p, "Memory")->state == State::warning);
 
-    p = setup.plan(small, {HostOs::windows, "11", true, 32ULL << 30, 500000000000ULL});
+    p = setup.plan(small, {HostOs::windows, "11", true, 32ULL << 30, 500000000000ULL, true});
     CHECK(p.can_install && row(p, "System")->text.find("Windows") != std::string::npos);
     CHECK(row(p, "System")->text.find("Mac") == std::string::npos);
-    CHECK(!setup.plan(small, {HostOs::other, "", true, 0, 500000000000ULL}).can_install);
+    p = setup.plan(small, {HostOs::windows, "11", true, 32ULL << 30, 500000000000ULL, false});
+    CHECK(!p.can_install && row(p, "Visual C++")->link.rfind("https://aka.ms/", 0) == 0);
+    CHECK(row(setup.plan(small, mac()), "Visual C++") == nullptr);
+    CHECK(!setup.plan(small, {HostOs::other, "", true, 0, 500000000000ULL, true}).can_install);
     for (HostOs os : {HostOs::macos, HostOs::windows}) {
         const auto s = StemFissionSources::for_host(os);
         CHECK(s.uv_url.rfind("https://", 0) == 0 && s.uv_sha256.size() == 64 && s.uv_bytes > 0);

@@ -44,7 +44,8 @@ private:
     TextBlock heading_, text_, problem_, details_, step_, footer_;
     juce::OwnedArray<CheckRow> rows_;
     ProgressBar bar_;
-    PillButton primary_, secondary_, show_details_;
+    PillButton primary_, secondary_, show_details_, get_;
+    juce::String link_;
 };
 
 } // namespace mm::ui

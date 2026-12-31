@@ -34,6 +34,7 @@ struct HostSystem {
     bool supported_cpu = false;       // Apple silicon, or x64 on Windows
     std::uint64_t memory_bytes = 0;   // 0 when unknown
     std::uint64_t free_disk_bytes = 0;
+    bool has_vc_runtime = true;       // Windows: PyTorch needs Microsoft's Visual C++ runtime
 };
 // free space is measured where `root` is or will be.
 HostSystem detect_host(const std::filesystem::path& root);
@@ -43,6 +44,7 @@ struct SetupCheck {
     State state = State::info;
     std::string label; // "Memory"
     std::string text;
+    std::string link;  // where the user gets what is missing, or empty
 };
 
 struct SetupPlan {

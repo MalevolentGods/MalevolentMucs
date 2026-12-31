@@ -55,10 +55,11 @@ StemFissionDialog::StemFissionDialog()
       problem_(body_font(16), col::alert, 1.4f), details_(body_font(13), col::mute, 1.35f),
       step_(bold_font(17), col::cream), footer_(body_font(14), col::mute, 1.35f),
       primary_("", PillButton::Kind::primary, 17.0f), secondary_("", PillButton::Kind::secondary, 17.0f),
-      show_details_("Show details", PillButton::Kind::secondary) {
+      show_details_("Show details", PillButton::Kind::secondary),
+      get_("Get Visual C++ from Microsoft", PillButton::Kind::outline) {
     details_.set_max_lines(8);
     for (juce::Component* c : std::initializer_list<juce::Component*>{&heading_, &text_, &problem_, &step_, &bar_, &footer_,
-                                                                      &details_, &primary_, &secondary_, &show_details_})
+                                                                      &details_, &primary_, &secondary_, &show_details_, &get_})
         addChildComponent(c);
     primary_.onClick = [this] {
         switch (view_) {
@@ -80,6 +81,7 @@ StemFissionDialog::StemFissionDialog()
         show_details_.setButtonText(show ? "Hide details" : "Show details");
         resized();
     };
+    get_.onClick = [this] { juce::URL(link_).launchInDefaultBrowser(); };
     setWantsKeyboardFocus(true);
     setFocusContainerType(FocusContainerType::keyboardFocusContainer);
     setVisible(false);
@@ -95,7 +97,7 @@ void StemFissionDialog::open(View v, const juce::String& heading, const juce::St
     text_.set_text(text);
     heading_.setVisible(true);
     text_.setVisible(text.isNotEmpty());
-    for (juce::Component* c : std::initializer_list<juce::Component*>{&problem_, &step_, &bar_, &footer_, &details_, &show_details_})
+    for (juce::Component* c : std::initializer_list<juce::Component*>{&problem_, &step_, &bar_, &footer_, &details_, &show_details_, &get_})
         c->setVisible(false);
     rows_.clear();
     primary_.setVisible(true);
@@ -112,7 +114,10 @@ void StemFissionDialog::show_requirements(const juce::String& model, const Setup
          u8(large ? "Meta’s newer splitting model, in its largest and slowest version. "
                   : "Meta’s newer splitting model, in its smaller and faster version. ")
              + "It runs on Python, which Balanced doesn" + u8("’") + "t need. The app gets everything for you.");
-    for (auto& c : plan.checks) addAndMakeVisible(rows_.add(new CheckRow(c)));
+    for (auto& c : plan.checks) {
+        addAndMakeVisible(rows_.add(new CheckRow(c)));
+        if (!c.link.empty()) { link_ = u8(c.link); get_.setVisible(true); }
+    }
     footer_.set_text(u8("After setup it works without internet. Everything stays in one folder, and you can remove it "
                         "from the model list. Free to use under the MIT licence, by Meta and PupuM2D."));
     footer_.setVisible(true);
@@ -223,6 +228,7 @@ void StemFissionDialog::resized() {
     text(problem_, 10);
     text(text_, 20);
     for (auto* r : rows_) items.push_back({r, r->height_for(w), 12});
+    if (get_.isVisible()) items.push_back({&get_, 36, kGap});
     text(step_, 10);
     if (bar_.isVisible()) items.push_back({&bar_, 20, kGap});
     text(footer_);
@@ -235,7 +241,7 @@ void StemFissionDialog::resized() {
     auto r = panel_.reduced(kPad);
     for (auto& i : items) {
         auto b = r.removeFromTop(i.height);
-        if (i.c == &show_details_) b = b.withWidth(show_details_.ideal_width(16));
+        if (auto* button = dynamic_cast<PillButton*>(i.c)) b = b.withWidth(button->ideal_width(16));
         i.c->setBounds(b);
         r.removeFromTop(i.gap);
     }
