@@ -16,6 +16,7 @@ option(MM_ENABLE_FFMPEG "Build FFmpeg media decode path (network-disabled media 
 option(MM_ENABLE_LIBCURL "Build the libcurl HTTPS retrieval path (T045)" ON)
 option(MM_ENABLE_ENGINE "Build native inference adapter (Eigen/BLAS; requires vendored demucs_cpp)" OFF)
 option(MM_ENABLE_BLAS "Link a BLAS backend for Eigen inference (Accelerate on arm64)" ON)
+option(MM_ENABLE_METAL "Build the Apple GPU path of the inference adapter (macOS)" ON)
 option(MM_ENABLE_QUALIFICATION "Build qualification/engine test group (requires model artifacts)" OFF)
 option(MM_BUILD_TESTS "Build the test suites" ON)
 
@@ -169,6 +170,20 @@ if(MM_ENABLE_ENGINE)
     endif()
   endif()
   target_link_libraries(mm-worker PRIVATE mm_demucs mm_eigen ${MM_BLAS_LIBS})
+
+  # GPU path: system frameworks only. MPSGraph's Fourier transforms need macOS 14.
+  if(APPLE AND MM_ENABLE_METAL)
+    if(CMAKE_OSX_DEPLOYMENT_TARGET AND CMAKE_OSX_DEPLOYMENT_TARGET VERSION_LESS 14.0)
+      message(WARNING "Metal separation needs a deployment target of macOS 14 or later; building CPU only")
+    else()
+      enable_language(OBJCXX)
+      target_sources(mm-worker PRIVATE Worker/demucs_metal.mm)
+      set_source_files_properties(Worker/demucs_metal.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+      target_compile_definitions(mm-worker PRIVATE MM_HAVE_METAL=1)
+      target_link_libraries(mm-worker PRIVATE "-framework Foundation" "-framework Metal"
+        "-framework MetalPerformanceShaders" "-framework MetalPerformanceShadersGraph")
+    endif()
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------

@@ -68,6 +68,25 @@ int main() {
         CHECK(r.mode == 4);
         CHECK(r.threads == 2);
         CHECK(r.shift_frames == 0);
+        CHECK(r.device == ComputeDevice::cpu); // absent means the CPU
+    }
+    // the device travels both ways, and only known devices are accepted
+    {
+        auto start = [](const char* d) {
+            return parse_start_request(std::string(R"({"v":1,"type":"start","job":"j","input":"i.f32","model":"balanced","device":")") + d + "\"}");
+        };
+        CHECK(start("gpu").device == ComputeDevice::gpu);
+        CHECK(start("cpu").device == ComputeDevice::cpu);
+        bool refused = false;
+        try { (void)start("tpu"); } catch (const std::invalid_argument&) { refused = true; }
+        CHECK(refused);
+
+        CompleteEvent done{kProtocolVersion, "complete", {"j"}, 10, 44100, 2, {}, {}};
+        done.stems.labels = {{"vocals", "vocals.f32"}};
+        CHECK(!parse_worker_event(serialize_complete(done)).complete->device);
+        done.device = ComputeDevice::gpu;
+        const auto ev = parse_worker_event(serialize_complete(done));
+        CHECK(ev.complete->device == ComputeDevice::gpu && ev.complete->stems.labels.size() == 1);
     }
     // reject path delimiters / unapproved model
     {

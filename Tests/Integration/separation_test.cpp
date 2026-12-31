@@ -9,6 +9,7 @@
 // and process lifecycle regardless of engine availability.
 #include "Jobs/separation.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -128,6 +129,23 @@ int main() {
         const double bass = energy(wd / "bass" / "bass.f32");
         for (const char* other : {"vocals.f32", "drums.f32", "other.f32"})
             CHECK(bass > 4 * energy(wd / "bass" / other));
+
+        // The GPU path returns the same stems as the CPU, or says it fell back.
+        std::filesystem::create_directories(wd / "gpu", ec);
+        std::filesystem::copy_file(wd / "bass" / "input.f32", wd / "gpu" / "input.f32", ec);
+        req.work_dir = (wd / "gpu").string();
+        req.device = ComputeDevice::gpu;
+        CHECK(res.device == ComputeDevice::cpu);
+        res = run_separation(req, nullptr, []() { return false; });
+        CHECK(res.status == SeparationStatus::complete && res.device.has_value());
+        std::printf("GPU request ran on the %s\n", compute_device_str(*res.device));
+        for (const char* name : {"vocals.f32", "drums.f32", "bass.f32", "other.f32"}) {
+            std::ifstream a(wd / "bass" / name, std::ios::binary), b(wd / "gpu" / name, std::ios::binary);
+            float worst = 0, x = 0, y = 0;
+            while (a.read(reinterpret_cast<char*>(&x), 4) && b.read(reinterpret_cast<char*>(&y), 4))
+                worst = std::max(worst, std::abs(x - y));
+            CHECK(worst < 1e-4f); // -80 dBFS
+        }
     }
 
     // ---- Case 2: missing input -> worker rejects, host surfaces failure -----

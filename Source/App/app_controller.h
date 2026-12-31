@@ -64,6 +64,8 @@ struct StemResult {
     FrameCount frames = 0;
     FrameRate rate = 0;
     std::string model_name;
+    ComputeDevice requested_device = ComputeDevice::cpu;
+    std::optional<ComputeDevice> device;    // used by the engine, if it said so
     StemSet set;                            // ordered label -> file in dir
     std::filesystem::path dir;
     std::filesystem::path original;         // the recording as stereo f32
@@ -129,6 +131,9 @@ public:
     void set_unlimited(bool u) { review_.unlimited = u; }
     // 4: vocals, drums, bass, other. 2: vocals and everything else combined.
     void set_mode(int parts);
+    // GPU or CPU for the next separation. The stems match either way.
+    void set_device(ComputeDevice d) { device_ = d; }
+    ComputeDevice device() const { return device_; }
 
     // ---- separation ----------------------------------------------------------
     void start_separation();
@@ -195,6 +200,7 @@ private:
     bool setup_deferred_ = false;
 
     ReviewModel review_;
+    ComputeDevice device_ = ComputeDevice::cpu;
     std::shared_ptr<const Recording> recording_;
     std::atomic<bool> cancel_import_{false};
     std::thread import_thread_;

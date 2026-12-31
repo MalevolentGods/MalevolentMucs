@@ -135,7 +135,8 @@ std::string serialize_start(const SeparationRequest& req) {
       << ",\"revision\":" << '"' << req.revision << '"'
       << ",\"mode\":" << req.mode
       << ",\"threads\":" << req.threads
-      << ",\"shiftFrames\":\"" << req.shift_frames << "\"}\n";
+      << ",\"shiftFrames\":\"" << req.shift_frames << '"'
+      << ",\"device\":\"" << compute_device_str(req.device) << "\"}\n";
     return o.str();
 }
 
@@ -279,6 +280,7 @@ SeparationResult run_separation(const SeparationRequest& req,
                 set.immutable_after_validation = true;
                 result.status = SeparationStatus::complete;
                 result.stems = set;
+                result.device = ev.complete->device;
                 break;
             }
         }

@@ -1,6 +1,8 @@
 // main_content.cpp - desktop workflow host.
 #include "App/main_content.h"
 
+#include "App/ui/mac_support.h"
+
 namespace mm {
 
 using ui::u8;
@@ -10,6 +12,9 @@ MainContent::MainContent(AppController& ctrl)
     for (auto s : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
                    AppScreen::stems, AppScreen::exported, AppScreen::closing})
         addChildComponent(component(s));
+
+    gpu_available_ = ui::gpu_supported();
+    if (gpu_available_) ctrl_.set_device(ComputeDevice::gpu);
 
     // ---- first run
     first_run_.on_check = [this] {
@@ -26,6 +31,7 @@ MainContent::MainContent(AppController& ctrl)
     setup_.on_back = [this] { show(AppScreen::stems); };
     setup_.on_get_model = [this] { first_run_.set_message({}); show(AppScreen::first_run); };
     setup_.on_parts = [this](int n) { ctrl_.set_mode(n); refresh_setup(); };
+    setup_.on_device = [this](bool gpu) { ctrl_.set_device(gpu ? ComputeDevice::gpu : ComputeDevice::cpu); refresh_setup(); };
     setup_.on_unlimited = [this](bool on) {
         unlimited_ = on;
         ctrl_.set_unlimited(on);
@@ -139,6 +145,8 @@ void MainContent::refresh_setup() {
     }
     s.models = ctrl_.setup_model();
     s.has_result = ctrl_.has_stems();
+    s.gpu_available = gpu_available_;
+    s.use_gpu = ctrl_.device() == ComputeDevice::gpu;
     s.importing = importing_;
     s.import_error = import_error_;
     s.notice = notice_;
@@ -201,7 +209,8 @@ void MainContent::begin_separation() {
     notice_ = import_error_ = {};
     const auto& r = ctrl_.review();
     separating_.start(u8(r.source_name) + ", " + u8(r.duration_text()) + ". Splitting into " + juce::String(r.mode)
-                          + " parts with Balanced.", ctrl_.has_stems());
+                          + " parts with Balanced on the "
+                          + (ctrl_.device() == ComputeDevice::gpu ? "GPU." : "CPU."), ctrl_.has_stems());
     show(AppScreen::separating);
     ctrl_.start_separation();
 }

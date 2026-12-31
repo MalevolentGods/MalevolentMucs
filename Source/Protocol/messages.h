@@ -29,6 +29,10 @@ struct JobId {
 
 enum class EngineFamily { balanced, stem_fission_small, stem_fission_large };
 
+// Where the engine runs. Optional in both directions; absent means the CPU.
+enum class ComputeDevice { cpu, gpu };
+const char* compute_device_str(ComputeDevice d);
+
 enum class MessageType { start, cancel, accepted, progress, complete, cancelled, failed };
 
 // --- Requests (host -> worker) ---------------------------------------------
@@ -73,6 +77,7 @@ struct CompleteEvent {
     std::uint64_t rate = 0;
     int channels = 2;
     StemMap stems;
+    std::optional<ComputeDevice> device; // what the engine actually used
 };
 
 // Exactly one terminal event allowed (complete | cancelled | failed).
@@ -118,6 +123,7 @@ struct ParsedStart {
     int mode = 4;
     int threads = 1;
     std::uint64_t shift_frames = 0;
+    ComputeDevice device = ComputeDevice::cpu;
 };
 ParsedStart parse_start_request(const std::string& line);
 

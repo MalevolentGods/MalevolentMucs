@@ -136,6 +136,7 @@ int main(int argc, char** argv) {
                 ereq.mode = req.mode;
                 ereq.threads = req.threads > 0 ? req.threads : 1;
                 ereq.shift_frames = req.shift_frames;
+                ereq.device = req.device;
                 ereq.output_dir = opt.work_dir.string();
                 ereq.model_root = opt.model_root.string();
 
@@ -143,6 +144,7 @@ int main(int argc, char** argv) {
                 run_thread = std::thread([&, ereq, job = req.job]() mutable {
                     StemMap stems;
                     FailureCode code = FailureCode::inference_failed;
+                    ComputeDevice used = ComputeDevice::cpu;
                     bool ok = run_engine(ereq,
                         [&](const std::string& stage, std::uint64_t done, std::uint64_t total) {
                             if (cancel_requested.load()) return false;
@@ -151,7 +153,7 @@ int main(int argc, char** argv) {
                                 kProtocolVersion, "progress", job, stage, done, total}));
                             return true;
                         },
-                        stems, code);
+                        stems, code, used);
 
                     if (cancel_requested.load()) {
                         emit(serialize_cancelled(CancelledEvent{kProtocolVersion, "cancelled", job}));
@@ -163,7 +165,7 @@ int main(int argc, char** argv) {
                         return;
                     }
                     emit(serialize_complete(CompleteEvent{
-                        kProtocolVersion, "complete", job, ereq.frames, ereq.rate, 2, stems}));
+                        kProtocolVersion, "complete", job, ereq.frames, ereq.rate, 2, stems, used}));
                 });
             } else if (looks_like_cancel_request(line)) {
                 // Cancellation before any start is not meaningful.

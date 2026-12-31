@@ -71,6 +71,8 @@ SetupScreen::SetupScreen()
       model_title_(display_font(21), col::cream, 1.448f),
       split_title_(display_font(21), col::cream, 1.448f),
       parts_({"4 parts", "2 parts"}, "Split into"),
+      device_title_(display_font(21), col::cream, 1.448f),
+      device_({"GPU", "CPU"}, "Run on"),
       bleed_note_(body_font(14), col::mute),
       folder_label_(body_font(13), col::mute),
       folder_({}),
@@ -86,6 +88,7 @@ SetupScreen::SetupScreen()
     youtube_note_.set_text(u8("YouTube import isn’t built yet. Open a copy from your Mac instead."));
     model_title_.set_text("Model");
     split_title_.set_text("Split into");
+    device_title_.set_text("Run on");
     bleed_note_.set_text("Parts are estimates, so some sound can bleed between them.");
     folder_label_.set_text("Save in");
 
@@ -103,13 +106,14 @@ SetupScreen::SetupScreen()
     back_.onClick = [this] { if (on_back) on_back(); };
     separate_.onClick = [this] { if (on_separate) on_separate(); };
     parts_.on_change = [this](int i) { if (on_parts) on_parts(i == 0 ? 4 : 2); };
+    device_.on_change = [this](int i) { if (on_device) on_device(i == 0); };
     unlimited_.onClick = [this] { if (on_unlimited) on_unlimited(unlimited_.getToggleState()); };
     folder_.on_change = [this](const juce::String& f) { if (on_folder) on_folder(f); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*>{
              &title_, &back_, &monster_, &file_, &info_, &hint_, &choose_, &youtube_title_, &youtube_link_,
              &youtube_import_, &youtube_rights_, &youtube_note_, &model_title_, &split_title_, &parts_,
-             &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
+             &device_title_, &device_, &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
         addAndMakeVisible(c);
     refresh();
 }
@@ -170,6 +174,9 @@ void SetupScreen::refresh() {
         }
     }
     parts_.select(r.mode == 2 ? 1 : 0);
+    device_title_.setVisible(s_.gpu_available);
+    device_.setVisible(s_.gpu_available);
+    device_.select(s_.use_gpu ? 0 : 1);
     part_names_.clear();
     for (auto& p : r.expected_parts) {
         auto* t = part_names_.add(new TextBlock(semi_font(16), part_colour(p)));
@@ -246,9 +253,18 @@ void SetupScreen::resized() {
     r.removeFromTop(14);
     for (auto* c : cards_) { c->setBounds(r.removeFromTop(69)); r.removeFromTop(10); }
     r.removeFromTop(12);
-    split_title_.setBounds(r.removeFromTop(30));
+    auto titles = r.removeFromTop(30);
     r.removeFromTop(14);
-    parts_.setBounds(r.removeFromTop(42));
+    auto choices = r.removeFromTop(42);
+    if (s_.gpu_available) { // two columns, so that the panel keeps its height
+        const int w = (r.getWidth() - 24) / 2;
+        device_title_.setBounds(titles.removeFromRight(w));
+        device_.setBounds(choices.removeFromRight(w));
+        titles.removeFromRight(24);
+        choices.removeFromRight(24);
+    }
+    split_title_.setBounds(titles);
+    parts_.setBounds(choices);
     r.removeFromTop(14);
     auto names = r.removeFromTop(20);
     for (auto* t : part_names_) { t->setBounds(names.removeFromLeft(t->text_width() + 2)); names.removeFromLeft(14); }

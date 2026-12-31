@@ -35,12 +35,14 @@ struct SeparationRequest {
     int mode = 4;
     int threads = 1;
     std::uint64_t shift_frames = 0;
+    ComputeDevice device = ComputeDevice::cpu; // the engine falls back to the CPU
 };
 
 struct SeparationResult {
     SeparationStatus status = SeparationStatus::failed;
     // Filled when complete + validated.
     std::optional<StemSet> stems;
+    std::optional<ComputeDevice> device; // what the engine used, if it said so
     FailureCode code = FailureCode::inference_failed;
     std::string message;
 };

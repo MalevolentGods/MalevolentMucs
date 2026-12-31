@@ -62,6 +62,24 @@ document records the implemented structure as of this build.
 - When the engine is disabled or a model file is absent, the adapter returns a
   safe non-retryable MODEL_INVALID rather than a fabricated success.
 
+## GPU inference (macOS, added 2026-12-31)
+
+- `Worker/demucs_metal.mm` runs one HTDemucs window as a single MPSGraph, built from
+  the weights `load_demucs_model` already loaded. It includes the STFT and its inverse.
+  Normalisation over the track, overlap-add and output files are shared with the CPU.
+- No new dependency or download: Metal and MPSGraph are part of macOS. Built when
+  `MM_ENABLE_METAL=ON` (default on Apple) and the deployment target is macOS 14 or later
+  (MPSGraph Fourier transforms). It needs Apple silicon at run time.
+- The app defaults to the GPU where there is one, with the CPU as the other choice under
+  "Run on". The CPU path stays complete, as constitution I requires.
+- If the GPU cannot start or fails on a window, the worker continues on the CPU from that
+  window. `complete` reports the device, and the stems screen shows it.
+- Measured on an Apple M5 Ultra with 36 CPU cores, Balanced, 44.1 kHz stereo synthetic
+  music, worker process only: 60 s of audio took 86.6 s on the CPU and 1.1 s on the GPU;
+  240 s took 2.3 s on the GPU. The first run after a build adds about 6 s while macOS
+  prepares the shaders. Peak memory was 0.8 GB (3.6 GB on the CPU). GPU and CPU stems
+  differ by less than 2e-5 of full scale. Other Macs are not measured.
+
 ## Worker dispatch (fully wired 2026-12-29)
 
 - `mm-worker` now parses protocol v1 `start` requests (strict NDJSON with

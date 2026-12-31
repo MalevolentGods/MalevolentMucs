@@ -365,6 +365,7 @@ void AppController::start_separation() {
     req.mode = 4; // the engine always makes four; two parts are combined here
     req.threads = 1;
     req.shift_frames = 0;
+    req.device = device_;
 
     separation_thread_ = std::thread([this, job, out]() mutable {
         SeparationResult res;
@@ -417,6 +418,7 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     out.frames = rec.frames;
     out.rate = rec.rate;
     out.model_name = kBalancedName;
+    out.requested_device = req.device;
     out.original = work / "original.f32";
 
     // Authoritative timeline -> headerless interleaved stereo f32 at the model
@@ -443,6 +445,7 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
         [&]() { return cancel_.load(std::memory_order_relaxed); });
     std::filesystem::remove(work / req.input, ec);
     if (res.status != SeparationStatus::complete || !res.stems) return res;
+    out.device = res.device;
 
     auto& files = res.stems->label_to_file;
     std::uint64_t step = 0;

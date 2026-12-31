@@ -66,6 +66,7 @@ private:
     juce::String importing_, import_error_, notice_;
     juce::String over_limit_path_; // retried when the limit is lifted
     bool unlimited_ = false;
+    bool gpu_available_ = false;
     std::string exported_folder_;
     std::unique_ptr<juce::FileChooser> chooser_;
 };

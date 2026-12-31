@@ -27,6 +27,7 @@ struct EngineRequest {
     std::uint64_t shift_frames = 0;
     std::string output_dir;       // private working directory for outputs
     std::string model_root;       // read-only verified model root
+    ComputeDevice device = ComputeDevice::cpu; // requested; see run_engine
 };
 
 // Progress callback: (stage, doneFrames, totalFrames). Returns true to continue,
@@ -35,9 +36,10 @@ using ProgressCb = std::function<bool(const std::string& stage, std::uint64_t do
 
 // Performs separation. On success fills `stems` with ordered label->basename
 // (output filename inside output_dir) and returns true. On failure returns false
-// and reason is populated with a safe FailureCode.
+// and reason is populated with a safe FailureCode. `used` reports the device: an
+// engine that cannot use the GPU, or loses it midway, continues on the CPU.
 bool run_engine(const EngineRequest& req, const ProgressCb& progress,
-                StemMap& stems, FailureCode& reason);
+                StemMap& stems, FailureCode& reason, ComputeDevice& used);
 
 // Map a catalog model key (e.g. "balanced") to an EngineFamily. Returns false
 // for unknown keys (worker.md: resolve only catalog-approved keys).

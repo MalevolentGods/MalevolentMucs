@@ -13,6 +13,8 @@ struct SetupState {
     ReviewModel review;
     SetupModel models;
     bool has_result = false;      // offers the way back to the last stems
+    bool gpu_available = false;   // offers the choice between GPU and CPU
+    bool use_gpu = false;
     juce::String importing;       // file being read, or empty
     juce::String import_error;    // shown in the monster's mouth
     juce::String notice;          // shown above the Separate button
@@ -29,7 +31,7 @@ public:
 
     std::function<void()> on_choose, on_cancel_import, on_separate, on_back, on_get_model;
     std::function<void(int)> on_parts;
-    std::function<void(bool)> on_unlimited;
+    std::function<void(bool)> on_unlimited, on_device; // on_device: true for the GPU
     std::function<void(const juce::String&)> on_folder;
 
     void resized() override;
@@ -59,6 +61,8 @@ private:
     juce::String shown_models_;
     TextBlock split_title_;
     Segmented parts_;
+    TextBlock device_title_;
+    Segmented device_;
     juce::OwnedArray<TextBlock> part_names_;
     TextBlock bleed_note_;
     TextBlock folder_label_;

@@ -7,7 +7,9 @@
 // the private output dir, one label per part, same encoding + length as input.
 #include "Worker/demucs_adapter.h"
 
+#include "Worker/demucs_metal.h"
 #include "Worker/streaming.h"
+#include "Protocol/diagnostics.h"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +18,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -89,19 +93,13 @@ public:
         if (start >= stream_len) { closed_ = true; return 0; }
         std::size_t take = (std::size_t)std::min(static_cast<std::uint64_t>(cap), stream_len - start);
 
-        for (std::size_t k = 0; k < take; ++k) {
-            std::uint64_t abs = start + k;
-            if (abs < lead_) {
-                out[2*k] = 0.0f;
-                out[2*k+1] = 0.0f;
-            } else {
-                std::uint64_t file_idx = abs - lead_;
-                in_.seekg((std::streamoff)(file_idx * 2 * sizeof(float)), std::ios::beg);
-                in_.read(reinterpret_cast<char*>(&out[2*k]), 2*sizeof(float));
-                if (in_.gcount() != (std::streamoff)(2*sizeof(float))) {
-                    closed_ = true; return 0;
-                }
-            }
+        const std::size_t zeros = start < lead_ ? (std::size_t)std::min<std::uint64_t>(lead_ - start, take) : 0;
+        std::fill(out, out + 2 * zeros, 0.0f);
+        if (take > zeros) {
+            const auto bytes = (std::streamsize)((take - zeros) * 2 * sizeof(float));
+            in_.seekg((std::streamoff)((start + zeros - lead_) * 2 * sizeof(float)), std::ios::beg);
+            in_.read(reinterpret_cast<char*>(out + 2 * zeros), bytes);
+            if (in_.gcount() != bytes) { closed_ = true; return 0; }
         }
         cursor_ += kStrideSamples; // advance by stride so windows overlap
         return take;
@@ -128,7 +126,8 @@ bool write_part_f32(const EngineRequest& req, const float* data, std::size_t cou
 } // namespace
 
 bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
-                  StemMap& out, FailureCode& reason) {
+                  StemMap& out, FailureCode& reason, ComputeDevice& used) {
+    used = ComputeDevice::cpu;
 #if !defined(MM_HAVE_DEMUCS)
     // Engine stack not linked. Safe, non-retryable failure -> host recovery.
     reason = FailureCode::model_invalid;
@@ -213,9 +212,31 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     sp.transition_power = demucscpp::TRANSITION_POWER;
     sp.total = lead + req.frames; // includes the shift pad
 
-    // Reusable segment buffers for the per-window inference (constructed once).
-    struct demucscpp::demucs_segment_buffers buffers(2, (int)sp.segment, 4);
-    struct demucscpp::stft_buffers stft_buf(buffers.padded_segment_samples);
+    // Reusable CPU buffers for the per-window inference, made on first use.
+    struct CpuBuffers {
+        explicit CpuBuffers(int segment) : seg(2, segment, 4), stft(seg.padded_segment_samples) {}
+        demucscpp::demucs_segment_buffers seg;
+        demucscpp::stft_buffers stft;
+    };
+    std::unique_ptr<CpuBuffers> cpu;
+
+    // The GPU runs whole windows. A window it cannot finish, and all later ones,
+    // run on the CPU, so a GPU problem costs time and never the job.
+#if defined(MM_HAVE_METAL)
+    std::unique_ptr<MetalDemucs> gpu;
+    std::vector<float> gpu_mix, gpu_out;
+    std::string gpu_problem;
+    if (req.device == ComputeDevice::gpu) {
+        gpu = MetalDemucs::create(model, gpu_problem);
+        if (gpu) {
+            gpu_mix.resize(2 * sp.segment);
+            gpu_out.resize(8 * sp.segment);
+            used = ComputeDevice::gpu;
+        } else {
+            std::cerr << redact("GPU not used: " + gpu_problem) << "\n";
+        }
+    }
+#endif
 
     // Thrown from the inference callback so a cancel does not wait for the rest
     // of a multi-second window.
@@ -234,16 +255,37 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
         // demucs model_inference, undo the center trim, write into outp.
         int chunk_len = (int)len;
         int seg = (int)sp.segment;
+        int left_padding = (seg - chunk_len) / 2;
+#if defined(MM_HAVE_METAL)
+        if (gpu) {
+            std::fill(gpu_mix.begin(), gpu_mix.end(), 0.0f);
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < chunk_len; ++i)
+                    gpu_mix[ch * seg + left_padding + i] = normalized[2 * i + ch];
+            if (gpu->run(gpu_mix.data(), gpu_out.data(), gpu_problem)) {
+                for (int s = 0; s < 4; ++s)
+                    for (int ch = 0; ch < 2; ++ch)
+                        for (int k = 0; k < chunk_len; ++k)
+                            outp[s][2 * k + ch] = gpu_out[(2 * s + ch) * seg + left_padding + k];
+                ++windows_done;
+                report();
+                return;
+            }
+            std::cerr << redact(gpu_problem + "; continuing on the CPU") << "\n";
+            gpu.reset();
+            used = ComputeDevice::cpu;
+        }
+#endif
+        if (!cpu) cpu = std::make_unique<CpuBuffers>(seg);
+        auto& buffers = cpu->seg;
         Eigen::MatrixXf chunk(2, chunk_len);
         for (int i = 0; i < chunk_len; ++i) { chunk(0,i) = normalized[2*i]; chunk(1,i) = normalized[2*i+1]; }
-        int total_padding = seg - chunk_len;
-        int left_padding = (int)std::floor((float)total_padding / 2.0f);
         // buffers.mix is 2xsegment; place the chunk with symmetric zero padding.
         buffers.mix.setZero();
         buffers.mix.block(0, left_padding, 2, chunk_len) = chunk;
         // model_inference expects buffers.mix (2xsegment) and produces
         // buffers.targets_out (4,2,segment) with the center trim applied.
-        demucscpp::model_inference(model, buffers, stft_buf,
+        demucscpp::model_inference(model, buffers, cpu->stft,
                                    [&](float, const std::string&) {
                                        if (progress && !progress("", 0, 0))
                                            throw InferenceCancelled{};

@@ -206,6 +206,11 @@ private:
         click("Split into: 2 parts");
         step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
         click("Split into: 4 parts");
+        step([this] { EXPECT(ctrl_->device() == ComputeDevice::gpu); }); // the default where there is one
+        click("Run on: CPU");
+        step([this] { EXPECT(ctrl_->device() == ComputeDevice::cpu); });
+        shoot("Setup-cpu");
+        click("Run on: GPU");
 
         // ---- a job that crashes at 46%
         step([this] { worker("crash.sh", progress(46) + "sleep 1\nkill -SEGV $$\n"); });
@@ -220,10 +225,11 @@ private:
             worker("good.sh", progress(46) + "sleep 1\nfor s in vocals drums bass other; do cp '" + tmp_.string() + "/'$s.f32 \"$work/\"; done\n"
                 "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
                 "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
-                "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"}}'\n");
+                "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"},\"device\":\"cpu\"}'\n");
         });
         click("Try again");
         wait_screen(AppScreen::stems, "stems");
+        step([this] { EXPECT(has_text("on the CPU, because the GPU failed")); });
         shoot("Stems-initial");
         click("Mute Vocals");
         step([this] {
