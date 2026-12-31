@@ -5,6 +5,8 @@
 #include "App/models.h"
 #include "App/ui/monster.h"
 #include "App/ui/widgets.h"
+#include "Import/rights_confirm.h"
+#include "Import/youtube_tools.h"
 
 namespace mm::ui {
 
@@ -16,6 +18,7 @@ struct SetupState {
     bool gpu_available = false;   // offers the choice between GPU and CPU
     bool use_gpu = false;
     juce::String importing;       // file being read, or empty
+    juce::String import_stage;    // what the import is doing
     juce::String import_error;    // shown in the monster's mouth
     juce::String notice;          // shown above the Separate button
 };
@@ -28,11 +31,14 @@ public:
     ~SetupScreen() override;
     void set_state(const SetupState& s);
     void set_drag_over(bool over);
+    void clear_youtube_link();
+    const RightsConfirmation& youtube_rights() const { return rights_; }
 
     std::function<void()> on_choose, on_cancel_import, on_separate, on_back, on_get_model;
     std::function<void(int)> on_parts;
     std::function<void(bool)> on_unlimited, on_device; // on_device: true for the GPU
     std::function<void(const juce::String&)> on_folder;
+    std::function<void(const RightsConfirmation&)> on_youtube;
 
     void resized() override;
     void paint(juce::Graphics&) override;
@@ -54,6 +60,7 @@ private:
     juce::TextEditor youtube_link_;
     PillButton youtube_import_;
     CheckBox youtube_rights_;
+    RightsConfirmation rights_;
     TextBlock youtube_note_;
 
     TextBlock model_title_;

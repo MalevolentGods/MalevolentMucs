@@ -7,10 +7,12 @@
 #include "Export/publish.h"
 #include "Export/raw_export.h"
 #include "Export/verify_export.h"
+#include "Import/youtube_provider.h"
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
@@ -132,8 +134,14 @@ bool sum_f32_files(const std::vector<std::filesystem::path>& inputs, const std::
     return false;
 }
 
+// File names lose their extension. A YouTube title such as "Mr. Blue" has none.
 std::string export_base_name(const std::string& source_name) {
-    return sanitize_base_name(std::filesystem::path(source_name).stem().string());
+    const std::filesystem::path p(source_name);
+    std::string ext = p.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const char* known : {".wav", ".flac", ".mp3", ".mp4", ".m4a", ".mov", ".aac", ".mkv", ".webm"})
+        if (ext == known) return sanitize_base_name(source_name.substr(0, source_name.size() - ext.size()));
+    return sanitize_base_name(source_name);
 }
 
 } // namespace
@@ -255,19 +263,87 @@ std::string AppController::import_local(const std::string& path, bool unlimited)
 }
 
 void AppController::start_import(const std::string& path, bool unlimited) {
+    run_import([this, path, unlimited] { return mm::import_local_file(path, unlimited, true, &cancel_import_); });
+}
+
+void AppController::run_import(std::function<LocalImportResult()> import) {
     cancel_import_.store(true);
     if (import_thread_.joinable()) import_thread_.join();
     cancel_import_.store(false);
-    import_thread_ = std::thread([this, path, unlimited] {
+    import_thread_ = std::thread([this, import = std::move(import)] {
         auto res = std::make_shared<LocalImportResult>();
         try {
-            *res = mm::import_local_file(path, unlimited, true, &cancel_import_);
+            *res = import();
         } catch (const std::exception&) {
             res->ok = false;
             res->reason = "There is not enough memory to open this file.";
         }
         if (on_imported) on_imported(res);
     });
+}
+
+void AppController::start_youtube_import(const RightsConfirmation& rights, bool unlimited) {
+    if (!rights.confirmed()) return; // nothing contacts YouTube without it
+    // Named like a job folder, so that remove_stale_jobs() finds it after a crash.
+    const auto work = paths_.scratch_dir / ("job-" + std::to_string(::getpid()) + "-youtube-" + std::to_string(++youtube_seq_));
+    run_import([this, id = rights.video_id(), unlimited, work] {
+        struct Cleanup {
+            const std::filesystem::path& dir;
+            ~Cleanup() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
+        } cleanup{work};
+        return import_youtube(id, unlimited, work);
+    });
+}
+
+LocalImportResult AppController::import_youtube(const std::string& video_id, bool unlimited,
+                                                const std::filesystem::path& work) {
+    LocalImportResult out;
+    const auto stop = [&](LocalImportState state, const std::string& reason) {
+        out.state = state;
+        out.reason = reason;
+        return out;
+    };
+    ImportHooks hooks;
+    hooks.cancelled = [this] { return cancel_import_.load(); };
+    hooks.on_progress = [this, last = std::string()](const ImportProgress& p) mutable {
+        const std::string now = p.stage + std::to_string(p.percent()); // downloads report far more often
+        if (now != last && on_import_progress) on_import_progress(p);
+        last = now;
+    };
+
+    YouTubeTools tools(paths_.youtube_dir, http_);
+    const auto ready = tools.prepare(hooks);
+    if (ready.cancelled) return stop(LocalImportState::cancelled, "Import cancelled.");
+    if (!ready.error.empty()) return stop(LocalImportState::inaccessible, ready.error);
+
+    YouTubeRequest req;
+    req.video_id = video_id;
+    req.yt_dlp = tools.yt_dlp();
+    req.deno = tools.deno();
+    req.work_dir = work;
+    req.unlimited = unlimited;
+    const auto audio = fetch_youtube_audio(req, hooks);
+    out.display_name = audio.title;
+    switch (audio.outcome) {
+        case YouTubeOutcome::ok: break;
+        case YouTubeOutcome::cancelled: return stop(LocalImportState::cancelled, "Import cancelled.");
+        case YouTubeOutcome::over_default_limit:
+            out.over_default_limit = true;
+            out.decoded_frames = audio.seconds;
+            out.sample_rate = 1;
+            return stop(LocalImportState::over_default_limit, audio.message);
+        case YouTubeOutcome::changed:
+            tools.check_next_time();
+            return stop(LocalImportState::inaccessible, ready.newest
+                ? "YouTube didn’t hand over this video, even with the newest yt-dlp. Try again in a day or two, or open a copy from your computer."
+                : audio.message);
+        default: return stop(LocalImportState::inaccessible, audio.message);
+    }
+
+    hooks.on_progress({"read", 0, 0});
+    out = mm::import_local_file(audio.file, unlimited, true, &cancel_import_);
+    out.display_name = audio.title;
+    return out;
 }
 
 std::string AppController::accept_import(LocalImportResult&& res, bool unlimited) {

@@ -119,6 +119,27 @@ FirstRunScreen::FirstRunScreen(const juce::String& model_folder)
     add(optional_);
 }
 
+// ---- YouTube setup -----------------------------------------------------------
+
+YouTubeSetupScreen::YouTubeSetupScreen(const juce::String& folder)
+    : PanelScreen(Mood::open), what_(paragraph(col::cream)), size_(paragraph(col::cream)), updates_(paragraph()),
+      folder_(paragraph()),
+      accept_("Download and import", PillButton::Kind::primary, 17.0f),
+      later_("Not now", PillButton::Kind::secondary, 17.0f) {
+    heading_.set_text("YouTube needs a one-time setup");
+    what_.set_text(u8("Importing uses two free tools: yt-dlp gets the audio, and Deno runs the YouTube code that yt-dlp needs."));
+    size_.set_text(u8("The app downloads both from GitHub, about 80 MB. You don’t need Python, an account or an admin password."));
+    updates_.set_text(u8("YouTube changes often. When you import a video, at most once a day, the app also looks for a newer yt-dlp and installs it."));
+    folder_.set_text("Kept in " + short_path(folder) + ". Delete that folder to remove both tools.");
+    accept_.onClick = [this] { if (on_accept) on_accept(); };
+    later_.onClick = [this] { if (on_later) on_later(); };
+    add(what_);
+    add(size_);
+    add(updates_);
+    add(folder_);
+    add_buttons({&accept_, &later_}, 48, 20);
+}
+
 // ---- separating --------------------------------------------------------------
 
 class SeparatingScreen::StatusRow final : public juce::Component {

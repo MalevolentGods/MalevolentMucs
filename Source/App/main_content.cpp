@@ -7,10 +7,24 @@ namespace mm {
 
 using ui::u8;
 
+namespace {
+constexpr AppScreen kScreens[] = {AppScreen::first_run, AppScreen::youtube_setup, AppScreen::setup, AppScreen::separating,
+                                  AppScreen::failed, AppScreen::stems, AppScreen::exported, AppScreen::closing};
+
+juce::String stage_text(const ImportProgress& p) {
+    const auto percent = p.total ? ", " + juce::String(p.percent()) + "%" : u8("…");
+    if (p.stage == "yt-dlp") return "Getting yt-dlp" + percent;
+    if (p.stage == "deno") return "Getting Deno" + percent;
+    if (p.stage == "find") return u8("Finding it on YouTube…");
+    if (p.stage == "download") return "Downloading the audio" + percent;
+    return u8("Tasting it…");
+}
+} // namespace
+
 MainContent::MainContent(AppController& ctrl)
-    : ctrl_(ctrl), first_run_(u8(ctrl.paths().user_model_dir.string())), stems_(ctrl) {
-    for (auto s : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
-                   AppScreen::stems, AppScreen::exported, AppScreen::closing})
+    : ctrl_(ctrl), first_run_(u8(ctrl.paths().user_model_dir.string())),
+      youtube_setup_(u8(ctrl.paths().youtube_dir.string())), stems_(ctrl) {
+    for (auto s : kScreens)
         addChildComponent(component(s));
 
     gpu_available_ = ui::gpu_supported();
@@ -32,10 +46,18 @@ MainContent::MainContent(AppController& ctrl)
     setup_.on_get_model = [this] { first_run_.set_message({}); show(AppScreen::first_run); };
     setup_.on_parts = [this](int n) { ctrl_.set_mode(n); refresh_setup(); };
     setup_.on_device = [this](bool gpu) { ctrl_.set_device(gpu ? ComputeDevice::gpu : ComputeDevice::cpu); refresh_setup(); };
+    setup_.on_youtube = [this](const RightsConfirmation& r) {
+        youtube_rights_ = r;
+        if (ctrl_.youtube_ready()) import_youtube();
+        else show(AppScreen::youtube_setup);
+    };
+    youtube_setup_.on_accept = [this] { import_youtube(); };
+    youtube_setup_.on_later = [this] { show(AppScreen::setup); };
     setup_.on_unlimited = [this](bool on) {
         unlimited_ = on;
         ctrl_.set_unlimited(on);
-        if (on && over_limit_path_.isNotEmpty()) import_file(over_limit_path_);
+        if (on && over_limit_youtube_ && setup_.youtube_rights().video_id() == youtube_rights_.video_id()) import_youtube();
+        else if (on && over_limit_path_.isNotEmpty()) import_file(over_limit_path_);
         else refresh_setup();
     };
     setup_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); refresh_setup(); };
@@ -51,6 +73,7 @@ MainContent::MainContent(AppController& ctrl)
     stems_.on_new_recording = [this] {
         ctrl_.clear_recording();
         notice_ = import_error_ = over_limit_path_ = {};
+        over_limit_youtube_ = false;
         show(AppScreen::setup);
     };
     stems_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); };
@@ -78,6 +101,13 @@ MainContent::MainContent(AppController& ctrl)
     ctrl_.on_imported = [self](std::shared_ptr<LocalImportResult> r) {
         juce::MessageManager::callAsync([self, r] { if (self) self->imported(*r); });
     };
+    ctrl_.on_import_progress = [self](const ImportProgress& p) {
+        juce::MessageManager::callAsync([self, p] {
+            if (!self || self->importing_.isEmpty()) return;
+            self->import_stage_ = stage_text(p);
+            if (self->screen_ == AppScreen::setup) self->refresh_setup();
+        });
+    };
     ctrl_.on_progress = [self](const AppProgress& p) {
         juce::MessageManager::callAsync([self, p] {
             if (!self || !self->ctrl_.separating()) return;
@@ -103,6 +133,7 @@ MainContent::~MainContent() {
 juce::Component& MainContent::component(AppScreen s) {
     switch (s) {
         case AppScreen::first_run:  return first_run_;
+        case AppScreen::youtube_setup: return youtube_setup_;
         case AppScreen::separating: return separating_;
         case AppScreen::failed:     return failed_;
         case AppScreen::stems:      return stems_;
@@ -123,14 +154,12 @@ void MainContent::show(AppScreen s) {
     } else {
         stems_.pause();
     }
-    for (auto other : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
-                       AppScreen::stems, AppScreen::exported, AppScreen::closing})
+    for (auto other : kScreens)
         component(other).setVisible(other == s);
 }
 
 void MainContent::resized() {
-    for (auto s : {AppScreen::first_run, AppScreen::setup, AppScreen::separating, AppScreen::failed,
-                   AppScreen::stems, AppScreen::exported, AppScreen::closing})
+    for (auto s : kScreens)
         component(s).setBounds(getLocalBounds());
 }
 
@@ -148,6 +177,7 @@ void MainContent::refresh_setup() {
     s.gpu_available = gpu_available_;
     s.use_gpu = ctrl_.device() == ComputeDevice::gpu;
     s.importing = importing_;
+    s.import_stage = import_stage_;
     s.import_error = import_error_;
     s.notice = notice_;
     setup_.set_state(s);
@@ -168,21 +198,38 @@ void MainContent::choose_file() {
 void MainContent::import_file(const juce::String& path) {
     if (busy() || importing_.isNotEmpty()) return;
     importing_ = juce::File(path).getFileName();
+    import_stage_ = u8("Tasting it…");
     import_error_ = notice_ = {};
     over_limit_path_ = path; // cleared unless the limit stops it
+    from_youtube_ = over_limit_youtube_ = false;
     show(AppScreen::setup);
     ctrl_.start_import(path.toStdString(), unlimited_);
 }
 
+void MainContent::import_youtube() {
+    if (busy() || importing_.isNotEmpty()) return;
+    importing_ = "YouTube video";
+    import_stage_ = u8("Getting ready…");
+    import_error_ = notice_ = over_limit_path_ = {};
+    from_youtube_ = true;
+    over_limit_youtube_ = false;
+    show(AppScreen::setup);
+    ctrl_.start_youtube_import(youtube_rights_, unlimited_);
+}
+
 void MainContent::imported(LocalImportResult& r) {
-    const auto name = importing_;
+    const auto name = from_youtube_ && !r.display_name.empty() ? u8(r.display_name) : importing_;
     importing_ = {};
     if (r.state != LocalImportState::over_default_limit) over_limit_path_ = {};
     if (r.ok) {
         ctrl_.accept_import(std::move(r), unlimited_);
+        if (from_youtube_) setup_.clear_youtube_link();
     } else if (r.state == LocalImportState::over_default_limit) {
         import_error_ = name + " lasts " + u8(duration_text(r.decoded_frames.value_or(0), r.sample_rate.value_or(0)))
                       + ". Tick " + u8("“Allow recordings over 120 minutes”") + " to use it.";
+        over_limit_youtube_ = from_youtube_;
+    } else if (from_youtube_ && r.state != LocalImportState::cancelled) {
+        import_error_ = u8(r.reason).upToFirstOccurrenceOf(" (", false, false);
     } else if (r.state != LocalImportState::cancelled) {
         // The part in brackets is the decoder's own wording.
         import_error_ = name + ": " + u8(r.reason).upToFirstOccurrenceOf(" (", false, false);

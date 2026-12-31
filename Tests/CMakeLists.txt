@@ -67,21 +67,14 @@ mm_register_test(stem_fission offline
 mm_register_test(installer offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/installer_test.cpp)
 
-# --- Unit: YouTube provider/confirmation/eligibility (US5, T042-T044) -------
+# --- Unit: YouTube links, tools and import, against scripted tools (US5) -------
 mm_register_test(youtube offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/youtube_test.cpp)
+target_link_libraries(mm_youtube PRIVATE mm_app_core)
 
-# --- Unit: YouTube decode routing (US5, T046) -----------------------------------
-mm_register_test(youtube_decode offline
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/us5_youtube_decode_test.cpp)
-
-# --- Unit: YouTube retrieval orchestrator (US5, T045) — dev test double -------
-mm_register_test(youtube_provider offline
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/us5_youtube_provider_test.cpp)
-
-# --- Unit: YouTube player-response parse/select (T040/T041 groundwork) ---------
-mm_register_test(youtube_resolve offline
-    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/us5_youtube_resolve_test.cpp)
+# --- Live: real GitHub and YouTube. Run by hand, never by ctest --------------
+add_executable(mm_youtube_live ${PROJECT_SOURCE_DIR}/Tools/youtube_live.cpp)
+target_link_libraries(mm_youtube_live PRIVATE mm_app_core Threads::Threads)
 
 # --- Unit: local import intake (US1, T026) -------------------------------------
 mm_register_test(local_picker offline

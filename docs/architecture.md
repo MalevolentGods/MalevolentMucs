@@ -190,43 +190,22 @@ document records the implemented structure as of this build.
   Stem Fission CPU adapter (T062) is not yet built; only the dispatch/catalog/
   label/residual logic is implemented offline.
 
-## YouTube provider logic (T042-T044)
+## YouTube import (US5, FR-013)
 
-- `Source/Import/provider.cpp` — opaque request ids, allowlisted hosts, single-
-  video URL validation rejecting playlists and embedded credentials; safe,
-  bounded ProviderResult outcomes (no secrets/raw errors).
-- `Source/Import/rights_confirm.cpp` — per-video rights confirmation bound to the
-  exact URL (FR-013); editing the URL clears it; `may_contact_provider` returns
-  false (and hence no network) until confirmed + allowlisted + single-video.
-- `Source/Import/youtube_eligibility.cpp` — signed-out eligibility: public/unlisted
-  accessible without sign-in are eligible; private/sign-in/restricted are rejected
-  without requesting credentials or using a session.
-- `Source/Import/youtube_provider.cpp` (T045) — retrieval orchestrator + a
-  pluggable `Transporter`: **libcurl** implements real HTTPS (cert validation,
-  host allowlisted by caller); a test double is injectable for development. Stages
-  a private closed file with byte-progress + cancellation, deletes partial on any
-  failure, and returns only safe `ProviderResult` categories with local-import offer.
-- `Source/Import/youtube_decode.cpp` (T046) — routes the retrieved file through
-  the local FFmpeg decoder (authoritative duration/rate; safe failure mapping).
-- Tests: `Tests/Unit/{youtube,us5_youtube_decode,us5_youtube_provider}_test.cpp`
-  (dev test double only; no release evidence). A real libcurl fetch was verified.
-- `Source/Import/youtube_resolve.h/.cpp` — parses the YouTube watch-page player
-  response into a playability classification (OK / private / login_required /
-  error), videoDetails (title, isPrivate, lengthSeconds), and adaptive audio
-  formats; `select_audio_stream` adds an honest **`no_stream`** outcome: when a
-  signed-out page enumerates audio formats but carries no usable per-format
-  media URL, it reports `no_stream` (never a fake `ok`). Tested against a RECORDED
-  real watch page and the RECORDED CREATOR-OWNED live page
-  (`Tests/fixtures/youtube_public_watch.html` and `youtube_live_shire.html`).
-  A live probe of creator-owned "Shire Folk" (youtu.be/9N-I-tYHqDA, Public/
-  Unlisted) returned OK metadata + 6 audio formats but NO usable stream URL, and
-  its `serverAbrStreamingUrl` Returns 403 to a bare request — YouTube signed-out
-  no longer ships functional stream URLs without the signature/`n`/`pot`
-  authorized flow. Therefore the cipher seam (yt-dlp-style opmap) remains
-  REQUIRED and NOT release-qualified; private and LOGIN_REQUIRED responses are
-  classified and rejected without credential fallback.
-- NOTE: live signed-out YouTube trials (T040/T041) remain gated on network +
-  creator-owned fixtures — a test double cannot qualify SC-007 release evidence.
+- `Source/Import/rights_confirm` reads the video id out of a link and holds the user's
+  confirmation for it. Everything after that uses only the id.
+- `Source/Import/youtube_tools` installs and updates yt-dlp and Deno in the per-user
+  `youtube` folder. `https` downloads from GitHub, `process` runs the tools (macOS and
+  Windows versions). The rules are in `contracts/acquisition.md`.
+- `Source/Import/youtube_provider` runs yt-dlp for one video, reads its progress, title
+  and length, and turns its errors into a small set of outcomes with our own wording.
+  It asks for AAC audio because the bundled FFmpeg has no Opus decoder.
+- `AppController::start_youtube_import` joins the two and hands the file to the same
+  decoder as a local import. The download is deleted afterwards.
+- `Tests/Unit/youtube_test.cpp` covers all of it with scripted tools and no network.
+  `mm_youtube_live` (`Tools/youtube_live.cpp`) imports a real video, by hand only.
+- The Windows code has not been compiled: the rest of the app does not build there yet
+  (`Source/Jobs/separation.cpp` has no Windows version).
 
 ## GUI (JUCE 8, AGPLv3) & desktop app
 
@@ -255,7 +234,5 @@ document records the implemented structure as of this build.
 ## Still disabled (blocked)
 
 Model *weights* for Stem Fission are not downloaded (constitution IV); native
-Stem Fission adapter (T062) and live YouTube trials remain. See
-`cmake/deps/lock.json`, `Packaging/NOTICES.md`, and
-`docs/youtube_retrieval_blocker.md` (validated blocker). (JUCE/FFmpeg are now
-enabled.)
+Stem Fission adapter (T062) remains. See `cmake/deps/lock.json` and
+`Packaging/NOTICES.md`. (JUCE/FFmpeg are now enabled.)
