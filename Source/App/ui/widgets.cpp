@@ -158,7 +158,6 @@ Segmented::Segmented(const juce::StringArray& names, const juce::String& group_n
     setFocusContainerType(FocusContainerType::focusContainer);
     for (int i = 0; i < names.size(); ++i) {
         auto* b = buttons_.add(new PillButton(names[i], PillButton::Kind::secondary));
-        b->setTitle(group_name + ": " + names[i]);
         b->setToggleState(i == 0, juce::dontSendNotification);
         b->onClick = [this, i] {
             if (i == selected_) return;
@@ -166,7 +165,13 @@ Segmented::Segmented(const juce::StringArray& names, const juce::String& group_n
             if (on_change) on_change(i);
         };
         addAndMakeVisible(b);
+        set_name(i, names[i]);
     }
+}
+
+void Segmented::set_name(int index, const juce::String& name) {
+    buttons_[index]->setButtonText(name);
+    buttons_[index]->setTitle(getTitle() + ": " + name);
 }
 
 void Segmented::select(int index) {

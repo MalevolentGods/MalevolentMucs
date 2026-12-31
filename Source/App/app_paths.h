@@ -11,7 +11,7 @@ namespace mm {
 struct AppPaths {
     std::string worker_path;            // absolute path to mm-worker executable
     std::string model_root;             // verified model root (contains demucs.ggml etc.)
-    std::filesystem::path user_model_dir; // where a user can add the Balanced model
+    std::filesystem::path models_dir;   // downloaded Demucs models, one folder each
     std::filesystem::path stem_fission_dir; // optional Python runtime and weights
     std::filesystem::path worker_dir;   // holds stem_fission_worker.py
     std::filesystem::path cache_dir;    // host-owned decoded timeline cache

@@ -97,26 +97,24 @@ public:
 };
 
 FirstRunScreen::FirstRunScreen(const juce::String& model_folder)
-    : PanelScreen(Mood::open), intro_(paragraph()), reason_(paragraph(col::cream)), problem_(paragraph(col::alert)),
+    : PanelScreen(Mood::open), intro_(paragraph()), reason_(paragraph()), problem_(paragraph(col::alert)),
       optional_(paragraph()), card_(std::make_unique<Card>()),
       download_("Download Balanced", PillButton::Kind::primary, 17.0f),
       check_("Check again", PillButton::Kind::outline, 17.0f),
       later_("Later", PillButton::Kind::secondary, 17.0f) {
     heading_.set_text("I need a brain first");
-    intro_.set_text("Splitting needs the Balanced model. After that, it works without internet.");
-    reason_.set_text(u8("Downloads aren’t built yet. Put demucs.ggml in ") + short_path(model_folder)
-                     + u8(", then select Check again."));
-    optional_.set_text(u8("Select Later to set up Stem Fission instead. It works without Balanced."));
-    download_.setEnabled(false);
-    download_.setTitle("Download Balanced, not available yet");
+    intro_.set_text("Splitting needs a model, and Balanced suits most songs. After the download it works without internet.");
+    reason_.set_text("Already have demucs.ggml? Put it in " + short_path(model_folder) + ", then select Check again.");
+    optional_.set_text("Select Later to pick a different model. Any one of them is enough.");
+    download_.onClick = [this] { if (on_download) on_download(); };
     check_.onClick = [this] { if (on_check) on_check(); };
     later_.onClick = [this] { if (on_later) on_later(); };
     add(intro_);
     add(*card_, [](int) { return 99; });
-    add(reason_);
-    add(problem_);
     add_buttons({&download_, &check_, &later_}, 48, 20);
+    add(problem_);
     add(optional_);
+    add(reason_);
 }
 
 // ---- YouTube setup -----------------------------------------------------------
@@ -341,10 +339,11 @@ void ExportedScreen::set_outcome(const ExportOutcome& o) {
     where_.set_text("In " + short_path(u8(o.folder)));
     files_->set(o.files);
     static const char* const together[] = {"", "It covers the whole recording.", "Both start and end together.",
-                                           "All three start and end together.", "All four start and end together."};
+                                           "All three start and end together.", "All four start and end together.",
+                                           "All five start and end together.", "All six start and end together."};
     summary_.set_text(juce::String(o.settings.format == ExportFormat::flac ? "FLAC, " : "WAV, ")
                       + u8(depth_text(o.settings.depth)) + ", " + u8(rate_text(o.settings.resolved_rate())) + ". "
-                      + together[juce::jlimit(0, 4, n)]);
+                      + together[juce::jlimit(0, 6, n)]);
     resized();
 }
 

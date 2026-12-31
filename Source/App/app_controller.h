@@ -27,7 +27,7 @@
 #include "Jobs/separation.h"
 #include "Models/availability.h"
 #include "Models/catalog.h"
-#include "Models/installation.h"
+#include "Models/demucs_setup.h"
 #include "Models/model_select.h"
 #include "Models/stem_fission_setup.h"
 
@@ -110,18 +110,19 @@ public:
     // demand) and derive the first-run / Models screen via availability core.
     void setup_catalog();
     SetupModel setup_model() const;
-    std::string ensure_balanced_available(); // returns "" on success or reason
-    bool balanced_installed() const;         // a verified active version exists
-    std::string install_balanced();          // offline from a local source dir
+    std::string ensure_balanced_available() const; // "" or what is missing
+    bool balanced_installed() const;
     void defer_setup() { setup_deferred_ = true; }
 
     // The model that the next separation uses. Only installed models can be chosen.
     std::string selected_model() const { return review_.model_key; }
     bool select_model(const std::string& id);
     bool model_installed(const std::string& id) const;
+    // False for a Balanced model that came with the app.
+    bool model_removable(const std::string& id) const;
     static std::string model_name(const std::string& id);
 
-    // ---- Stem Fission setup (optional Python runtime) -----------------------
+    // ---- model downloads, and the Python runtime of Stem Fission ------------
     // Nothing is downloaded before start_model_setup, which the host calls only
     // after showing model_plan to the user.
     SetupPlan model_plan(const std::string& id) const;
@@ -133,7 +134,8 @@ public:
     std::function<void(const SetupProgress&)> on_setup_progress;
     std::function<void(const std::string& id, const SetupResult&)> on_setup_done;
     std::string remove_model(const std::string& id); // "" or an error
-    void set_setup_sources(StemFissionSources s) { setup_.set_sources(std::move(s)); }
+    void set_setup_sources(StemFissionSources s) { setup_.set_sources(std::move(s)); } // for tests
+    void set_demucs_source(std::string url) { demucs_.set_source(std::move(url)); }    // for tests
 
     // ---- import / review ----------------------------------------------------
     // Import a local file (enforces default 120-min cap unless unlimited).
@@ -160,7 +162,8 @@ public:
     const ReviewModel& review() const { return review_; }
     void set_destination(const std::string& d) { review_.destination = d; }
     void set_unlimited(bool u) { review_.unlimited = u; }
-    // 4: vocals, drums, bass, other. 2: vocals and everything else combined.
+    // 2: vocals and everything else combined. Anything else: every part the
+    // chosen model makes, which is four, or six with guitar and piano.
     void set_mode(int parts);
     // GPU or CPU for the next separation. The stems match either way.
     void set_device(ComputeDevice d) { device_ = d; }
@@ -214,6 +217,7 @@ public:
     void set_paths(const AppPaths& p) {
         paths_ = p;
         setup_ = StemFissionSetup(p.stem_fission_dir, p.worker_dir);
+        demucs_ = DemucsSetup(p.models_dir);
     }
     const AppPaths& paths() const { return paths_; }
     const Catalog& catalog() const { return catalog_; }
@@ -237,9 +241,10 @@ private:
     AppPaths paths_;
     HttpGet http_ = https_get;
     Catalog catalog_;
-    Installation balanced_install_;
     bool setup_deferred_ = false;
 
+    std::filesystem::path demucs_dir(const std::string& id) const; // holds the weights
+    DemucsSetup demucs_{{}};
     StemFissionSetup setup_{{}, {}};
     std::atomic<bool> setting_up_{false};
     std::atomic<bool> cancel_setup_{false};

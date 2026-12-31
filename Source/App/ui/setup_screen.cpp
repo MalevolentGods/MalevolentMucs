@@ -3,24 +3,24 @@
 
 namespace mm::ui {
 
-// One model. An installed one can be chosen. Any other leads to the screen or
-// popup that explains how to add it.
+// One model on one line. An installed one can be chosen. Any other leads to the
+// popup that explains how to get it.
 class ModelCard final : public juce::Button {
 public:
     explicit ModelCard(const SetupModelEntry& e)
         : Button(u8(e.display_name)), entry_(e),
-          side_(e.download_bytes ? u8(size_text(*e.download_bytes)) : juce::String("Download"), PillButton::Kind::secondary) {
+          side_(e.download_bytes ? u8(size_text(*e.download_bytes)) : juce::String("Download"), PillButton::Kind::secondary, 14.0f) {
         setMouseClickGrabsKeyboardFocus(false);
-        sub_ = (e.guided_setup ? "Meta. " : "Demucs. ") + u8(e.parts_text) + ". "
-             + (e.installed ? juce::String("Works offline.") : e.guided_setup ? juce::String("Uses Python.") : u8(e.status) + ".");
-        setTitle(u8(e.display_name) + ". " + sub_);
-        if (e.setting_up || (e.installed && !e.guided_setup)) return;
+        sub_ = u8(e.parts_text) + (e.uses_python ? ", Python" : "");
+        setTitle(u8(e.display_name) + (e.uses_python ? ". Meta. " : ". Demucs. ") + u8(e.parts_text) + ". "
+                 + (e.installed ? juce::String("Works offline.") : e.uses_python ? juce::String("Uses Python.") : u8(e.status) + "."));
+        if (e.setting_up || (e.installed && !e.removable)) return;
         if (e.installed) {
             side_.setButtonText("Remove");
             side_.setTitle("Remove " + u8(e.display_name));
             side_.onClick = [this] { if (on_remove) on_remove(); };
         } else { // shows the size; the whole card is the button
-            side_.set_icon(Icon::download, 14.0f);
+            side_.set_icon(Icon::download, 13.0f);
             side_.setInterceptsMouseClicks(false, false);
             side_.setWantsKeyboardFocus(false);
             side_.setAccessible(false);
@@ -31,30 +31,30 @@ public:
     const std::string& id() const { return entry_.model_id; }
     void set_percent(int p) { if (p != percent_) { percent_ = p; repaint(); } }
     void resized() override {
-        const int w = side_.ideal_width(16);
-        side_.setBounds(getWidth() - 18 - w, (getHeight() - 36) / 2, w, 36);
+        const int w = side_.ideal_width(10);
+        side_.setBounds(getWidth() - 8 - w, (getHeight() - 26) / 2, w, 26);
     }
     void paintButton(juce::Graphics& g, bool over, bool) override {
         const bool on = getToggleState();
         const float a = isEnabled() ? 1.0f : 0.6f;
         const auto r = getLocalBounds().toFloat();
         g.setColour(col::ink);
-        g.fillRoundedRectangle(r, 16.0f);
+        g.fillRoundedRectangle(r, 12.0f);
         g.setColour(on ? col::slime : over && isEnabled() ? col::mute : col::line);
-        g.drawRoundedRectangle(r.reduced(1.0f), 15.0f, 2.0f);
-        if (hasKeyboardFocus(true)) draw_focus_ring(g, r, 16.0f);
-        const auto dot = juce::Rectangle<float>(18.0f, r.getCentreY() - 9.0f, 18.0f, 18.0f);
+        g.drawRoundedRectangle(r.reduced(1.0f), 11.0f, 2.0f);
+        if (hasKeyboardFocus(true)) draw_focus_ring(g, r, 12.0f);
+        const auto dot = juce::Rectangle<float>(12.0f, r.getCentreY() - 9.0f, 18.0f, 18.0f);
         g.setColour(on ? col::slime : col::mute.withMultipliedAlpha(a));
         const float w = on ? 5.5f : 1.5f;
         g.drawEllipse(dot.reduced(w / 2), w);
         g.setColour(col::cream.withMultipliedAlpha(isEnabled() ? 1.0f : 0.8f));
         g.setFont(semi_font(16.0f));
-        g.drawText(getButtonText(), r.withTrimmedLeft(48.0f).withHeight(20.0f).translated(0.0f, 15.0f), juce::Justification::centredLeft);
+        g.drawText(getButtonText(), r.withTrimmedLeft(40.0f), juce::Justification::centredLeft);
         g.setColour(col::mute);
         g.setFont(body_font(14.0f));
-        g.drawText(sub_, r.withTrimmedLeft(48.0f).withHeight(18.0f).translated(0.0f, 37.0f), juce::Justification::centredLeft);
+        g.drawText(sub_, r.withTrimmedLeft(180.0f), juce::Justification::centredLeft); // one column for all
         if (!side_.isVisible())
-            g.drawText(entry_.setting_up ? juce::String(percent_) + "%" : u8(entry_.status), r.withTrimmedRight(18.0f), juce::Justification::centredRight);
+            g.drawText(entry_.setting_up ? juce::String(percent_) + "%" : u8(entry_.status), r.withTrimmedRight(16.0f), juce::Justification::centredRight);
     }
 
 private:
@@ -200,16 +200,13 @@ void SetupScreen::refresh() {
 
     // ---- model and parts
     juce::String shown;
-    for (auto& m : s_.models.models) shown << u8(m.model_id) << (m.installed ? "+" : m.setting_up ? "~" : "-");
+    for (auto& m : s_.models.models) shown << u8(m.model_id) << (m.removable ? "*" : m.installed ? "+" : m.setting_up ? "~" : "-");
     if (shown != shown_models_) { // keeps keyboard focus on unrelated changes
         shown_models_ = shown;
         cards_.clear();
         for (auto& m : s_.models.models) {
             auto* c = cards_.add(new ModelCard(m));
-            c->onClick = [this, ask = !m.installed && !m.guided_setup, id = m.model_id] {
-                if (ask) { if (on_get_model) on_get_model(); }
-                else if (on_model) on_model(id);
-            };
+            c->onClick = [this, id = m.model_id] { if (on_model) on_model(id); };
             c->on_remove = [this, id = m.model_id] { if (on_remove_model) on_remove_model(id); };
             addAndMakeVisible(c, getIndexOfChildComponent(&split_title_));
         }
@@ -218,6 +215,9 @@ void SetupScreen::refresh() {
         c->setToggleState(installed && c->id() == r.model_key, juce::dontSendNotification);
         c->set_percent(s_.setup_percent);
     }
+    int most = 4;
+    for (auto& m : s_.models.models) if (m.model_id == r.model_key && !m.modes.empty()) most = m.modes.back();
+    parts_.set_name(0, juce::String(most) + " parts");
     parts_.select(r.mode == 2 ? 1 : 0);
     device_title_.setVisible(s_.gpu_available);
     device_.setVisible(s_.gpu_available);
@@ -234,7 +234,7 @@ void SetupScreen::refresh() {
     // ---- what is still missing, next to the button it blocks
     juce::String missing;
     if (!installed && any_installed) missing = "Choose an installed model above.";
-    else if (!installed) missing = u8("The Balanced model isn’t installed. Select it above to add it.");
+    else if (!installed) missing = juce::String("There is no model yet. Select one above to get it.");
     else if (over_limit) missing = u8("This recording is over 120 minutes. Tick the box above to allow it.");
     else if (!loaded) missing = busy ? juce::String() : juce::String("Feed me a recording first.");
     notice_.set_colour(over_limit || !installed ? col::alert : col::mute);
@@ -297,7 +297,10 @@ void SetupScreen::resized() {
     separate_.setBounds(r.removeFromBottom(56));
     model_title_.setBounds(r.removeFromTop(30));
     r.removeFromTop(14);
-    for (auto* c : cards_) { c->setBounds(r.removeFromTop(69)); r.removeFromTop(10); }
+    if (const int n = cards_.size(); n > 0) { // what the rest of the panel leaves, notice included
+        const int each = juce::jlimit(34, 48, (r.getHeight() - 296) / n - 6);
+        for (auto* c : cards_) { c->setBounds(r.removeFromTop(each)); r.removeFromTop(6); }
+    }
     r.removeFromTop(12);
     auto titles = r.removeFromTop(30);
     r.removeFromTop(14);

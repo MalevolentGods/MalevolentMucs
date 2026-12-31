@@ -35,7 +35,7 @@ public:
     void clear_youtube_link();
     const RightsConfirmation& youtube_rights() const { return rights_; }
 
-    std::function<void()> on_choose, on_cancel_import, on_separate, on_back, on_get_model;
+    std::function<void()> on_choose, on_cancel_import, on_separate, on_back;
     std::function<void(const std::string& model_id)> on_model, on_remove_model;
     std::function<void(int)> on_parts;
     std::function<void(bool)> on_unlimited, on_device; // on_device: true for the GPU

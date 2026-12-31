@@ -56,6 +56,6 @@ const DemucsModel* find_demucs_model(EngineFamily family) {
     return nullptr;
 }
 
-std::string demucs_file_url(const DemucsFile& file) { return std::string(kSource) + file.remote; }
+const char* demucs_source() { return kSource; }
 
 } // namespace mm

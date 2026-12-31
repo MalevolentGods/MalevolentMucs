@@ -1,7 +1,7 @@
 // stem_fission_setup.cpp - optional Python runtime and weights for Stem Fission.
 #include "Models/stem_fission_setup.h"
 
-#include "Models/verify.h"
+#include "Models/download.h"
 #include "Platform/process.h"
 
 #include <algorithm>
@@ -51,13 +51,6 @@ std::uint64_t memory_needed(const ModelEntry& m) {
     return m.family == EngineFamily::stem_fission_large ? 24 * kGB : 16 * kGB;
 }
 
-std::string gb(std::uint64_t bytes) {
-    char buf[32];
-    if (bytes < kGB) std::snprintf(buf, sizeof buf, "%.0f MB", static_cast<double>(bytes) / 1e6);
-    else std::snprintf(buf, sizeof buf, "%.1f GB", static_cast<double>(bytes) / 1e9);
-    return buf;
-}
-
 int major(const std::string& version) { return std::atoi(version.c_str()); }
 
 std::string read_text(const fs::path& p) {
@@ -71,12 +64,6 @@ bool write_text(const fs::path& p, const std::string& text) {
     return f.good();
 }
 
-std::uint64_t size_of(const fs::path& p) {
-    std::error_code ec;
-    const auto n = fs::file_size(p, ec);
-    return ec ? 0 : static_cast<std::uint64_t>(n);
-}
-
 std::uint64_t folder_size(const fs::path& dir) {
     std::uint64_t total = 0;
     std::error_code ec;
@@ -86,35 +73,6 @@ std::uint64_t folder_size(const fs::path& dir) {
         if (it->is_regular_file(e2) && !it->is_symlink(e2)) total += size_of(it->path());
     }
     return total;
-}
-
-bool same_digest(const fs::path& p, const std::string& sha256, const std::function<bool()>& keep_going) {
-    const auto r = sha256_of_file(p, keep_going);
-    return r.ok && r.sha256 == sha256;
-}
-
-// curl and tar are part of macOS and of Windows 10 and newer.
-std::string system_tool(const char* name) {
-#if defined(_WIN32)
-    wchar_t dir[MAX_PATH];
-    const UINT n = ::GetSystemDirectoryW(dir, MAX_PATH);
-    return path_utf8(fs::path(std::wstring(dir, n)) / (std::string(name) + ".exe"));
-#else
-    return std::string("/usr/bin/") + name;
-#endif
-}
-
-std::string download_problem(int curl_exit, const std::string& what) {
-    switch (curl_exit) {
-        case 5: case 6: case 7: case 28: case 35: case 52: case 55: case 56: case 92:
-            return "Could not download " + what + ". Check the internet connection, then try again.";
-        case 23:
-            return "Could not save " + what + ". Check the free disk space, then try again.";
-        case 60:
-            return "Could not download " + what + " securely. A network filter or proxy may be in the way.";
-        default:
-            return "Could not download " + what + ". The server may be busy. Try again later.";
-    }
 }
 
 } // namespace
@@ -226,10 +184,7 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
     const std::string computer = windows ? "PC" : "Mac";
 
     std::uint64_t model_left = 0;
-    for (auto& f : m.files) {
-        const auto have = std::max(size_of(model_dir(m) / f.name), size_of(model_dir(m) / (f.name + ".part")));
-        model_left += f.bytes - std::min(have, f.bytes);
-    }
+    for (auto& f : m.files) model_left += bytes_missing(model_dir(m) / f.name, f.bytes);
     p.download_bytes = model_left + (runtime ? 0 : kRuntimeDownload);
     p.disk_bytes = model_left + (runtime ? 200 * kMB : windows ? kWindowsRuntimeDisk : kRuntimeDisk);
 
@@ -253,13 +208,13 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
         add(State::ok, "Visual C++", "Microsoft’s Visual C++ runtime. This PC has it.");
     }
 
-    std::string download = gb(p.download_bytes) + (runtime ? " from Hugging Face. No account needed." : " from GitHub, PyPI and Hugging Face. No account needed.");
+    std::string download = size_words(p.download_bytes) + (runtime ? " from Hugging Face. No account needed." : " from GitHub, PyPI and Hugging Face. No account needed.");
     if (windows && !runtime)
-        download = gb(p.download_bytes) + " from GitHub, PyPI, pytorch.org and Hugging Face, plus a few GB with an NVIDIA card. No account needed.";
+        download = size_words(p.download_bytes) + " from GitHub, PyPI, pytorch.org and Hugging Face, plus a few GB with an NVIDIA card. No account needed.";
     add(State::ok, "Download", download);
 
     add(h.free_disk_bytes >= p.disk_bytes ? State::ok : State::problem, "Disk space",
-        gb(p.disk_bytes) + " free during setup. This " + computer + " has " + gb(h.free_disk_bytes) + ".");
+        size_words(p.disk_bytes) + " free during setup. This " + computer + " has " + size_words(h.free_disk_bytes) + ".");
 
     const auto memory = memory_needed(m);
     // Installed memory is counted in binary units: a "16 GB" machine has 17.2e9 bytes.
@@ -276,6 +231,11 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
         : large ? "About 10 minutes for a 4-minute song on an M5 Ultra. Much longer on smaller chips."
                 : "About 10 seconds for a 4-minute song on an M5 Ultra. Longer on smaller chips.");
 
+    p.about = std::string(large ? "Meta’s newer splitting model, in its largest and slowest version. "
+                                : "Meta’s newer splitting model, in its smaller and faster version. ")
+            + "It runs on Python, which the Demucs models don’t need. The app gets everything for you.";
+    p.footer = "After setup it works without internet. Everything stays in one folder, and you can remove it "
+               "from the model list. Free to use under the MIT licence, by Meta and PupuM2D.";
     p.can_install = ok;
     return p;
 }
@@ -329,30 +289,10 @@ struct StemFissionSetup::Run {
                                      {"UV_NO_PROGRESS", "1"}}, tick);
     }
 
-    // Downloads into `target`.part, continuing an earlier attempt, and moves it
-    // into place once its size and SHA-256 match.
-    bool download(const std::string& url, const fs::path& target, std::uint64_t bytes, const std::string& sha256,
-                  const std::string& what, SetupStep step, std::uint64_t before, std::uint64_t total) {
-        std::error_code ec;
-        if (size_of(target) == bytes && same_digest(target, sha256, [this] { return keep_going(); })) return true;
-        if (!keep_going()) return fail({});
-        fs::path part = target;
-        part += ".part";
-        if (size_of(part) > bytes) fs::remove(part, ec);
-        if (size_of(part) < bytes) {
-            const auto r = run({system_tool("curl"), "-q", "-fL", "-sS", "--retry", "3", "--connect-timeout", "20",
-                                "--speed-limit", "1", "--speed-time", "60", "-C", "-", "-o", path_utf8(part), url}, {},
-                               [&] { report(step, before + std::min(size_of(part), bytes), total); });
-            if (!r.ok()) return fail(download_problem(r.exit_code, what));
-        }
-        if (size_of(part) != bytes || !same_digest(part, sha256, [this] { return keep_going(); })) {
-            if (!keep_going()) return fail({});
-            fs::remove(part, ec);
-            return fail("The download of " + what + " was damaged. Try again.", false);
-        }
-        fs::rename(part, target, ec);
-        if (ec) return fail("Could not save " + what + ": " + ec.message(), false);
-        return true;
+    bool download(const Download& file, SetupStep step, std::uint64_t before, std::uint64_t total) {
+        const auto r = download_file(file, setup.root_ / "setup.log",
+                                     [&](std::uint64_t n) { report(step, before + n, total); }, [this] { return keep_going(); });
+        return r.ok || fail(r.message, r.from_curl);
     }
 
     bool runtime() {
@@ -365,7 +305,7 @@ struct StemFissionSetup::Run {
         fs::create_directories(tools, ec);
         const fs::path archive = tools / (s.uv_url.ends_with(".zip") ? "uv.zip" : "uv.tar.gz");
         report(SetupStep::python, 0, 0);
-        if (!download(s.uv_url, archive, s.uv_bytes, s.uv_sha256, "the Python installer", SetupStep::python, 0, 0))
+        if (!download({s.uv_url, archive, s.uv_bytes, s.uv_sha256, "the Python installer"}, SetupStep::python, 0, 0))
             return false;
         std::vector<std::string> unpack{system_tool("tar"), "-xf", path_utf8(archive), "-C", path_utf8(tools)};
         if (archive.extension() == ".gz") unpack.push_back("--strip-components=1");
@@ -412,7 +352,7 @@ struct StemFissionSetup::Run {
         std::uint64_t before = 0;
         for (auto& f : m.files) {
             report(SetupStep::model, before, m.total_bytes);
-            if (!download(m.download_reference + f.name, dir / f.name, f.bytes, f.sha256, "the model",
+            if (!download({m.download_reference + f.name, dir / f.name, f.bytes, f.sha256, "the model"},
                           SetupStep::model, before, m.total_bytes))
                 return false;
             before += f.bytes;

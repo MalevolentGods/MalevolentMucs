@@ -39,7 +39,7 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
 #endif
     p.youtube_dir = user_data / "youtube";
     const fs::path user_models = user_data / "models" / "balanced";
-    p.user_model_dir = user_models;
+    p.models_dir = user_data / "models";
     const char* model = std::getenv("MM_MODEL_ROOT");
     if (model && *model) {
         p.model_root = model;

@@ -67,6 +67,8 @@ mm_register_test(stem_fission offline
 if(NOT WIN32)
   mm_register_test(stem_fission_setup offline
       ${CMAKE_CURRENT_SOURCE_DIR}/Unit/stem_fission_setup_test.cpp)
+  mm_register_test(demucs_setup offline
+      ${CMAKE_CURRENT_SOURCE_DIR}/Unit/demucs_setup_test.cpp)
 endif()
 
 # --- Unit: model installer (US4, T055/T057) ---------------------------------

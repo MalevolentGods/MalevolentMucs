@@ -53,7 +53,8 @@ struct SetupModelEntry {
     std::vector<int> modes;                      // advertised part counts
     bool install_offered = false;                // can be activated on this Mac
     bool installed = false;                      // active and offline-ready
-    bool guided_setup = false;                   // set up through the Stem Fission popup
+    bool uses_python = false;                    // Stem Fission
+    bool removable = false;                      // the app downloaded it
     bool setting_up = false;
     std::string status;                          // short state for the user
     std::string parts_text;                      // e.g. "2 or 4 parts"

@@ -39,8 +39,9 @@ const std::vector<DemucsModel>& demucs_models();
 const DemucsModel* find_demucs_model(const std::string& key);
 const DemucsModel* find_demucs_model(EngineFamily family);
 
-// Download address of a file, pinned to one revision of the source.
-std::string demucs_file_url(const DemucsFile& file);
+// Where the files come from, pinned to one revision. A file's address is this
+// followed by its `remote` name.
+const char* demucs_source();
 
 } // namespace mm
 

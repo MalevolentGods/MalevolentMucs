@@ -297,6 +297,62 @@ int main() {
     remove_stale_jobs(p.scratch_dir);
     CHECK(!fs::exists(p.scratch_dir / "job-99999999-1") && fs::exists(c.result()->dir));
 
+    // ---- Six parts: its own model folder, order, names and two-part sum ------
+    {
+        const DemucsModel& six = *find_demucs_model(EngineFamily::demucs_extended);
+        p.models_dir = tmp / "models";
+        fs::create_directories(p.models_dir / six.key);
+        std::ofstream(p.models_dir / six.key / six.files[0].name) << "x";
+        fs::resize_file(p.models_dir / six.key / six.files[0].name, six.files[0].bytes);
+        use(script(tmp / "six.sh",
+            "printf '%s %s' \"$start\" \"$*\" > \"$work/start.json\"\n"
+            "for s in drums bass other vocals guitar piano; do cp \"$work/input.f32\" \"$work/$s.f32\"; done\n"
+            "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
+            "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
+            "\"stems\":{\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\",\"vocals\":\"vocals.f32\","
+            "\"guitar\":\"guitar.f32\",\"piano\":\"piano.f32\"}}'\n"));
+        CHECK(c.select_model(six.key));
+        r = separate(c);
+        if (!r.ok) std::fprintf(stderr, "message: %s\n", r.message.c_str());
+        CHECK(r.ok && c.result()->model_name == "Extended");
+        const std::vector<std::string> order{"vocals", "drums", "bass", "guitar", "piano", "other"};
+        CHECK(c.result()->labels() == order && c.result()->peaks.size() == 6);
+        std::ifstream f(c.result()->dir / "start.json");
+        const std::string start((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(start.find("\"model\":\"demucs-extended\"") != std::string::npos && start.find("\"mode\":6") != std::string::npos);
+        CHECK(start.find((p.models_dir / six.key).string()) != std::string::npos);
+        auto out = c.run_export(c.make_export(OutputKind::raw, order, dest));
+        CHECK(out.ok && out.files.size() == 6 && out.files[3].second == "Second-guitar.wav");
+        c.set_mode(2);
+        r = separate(c);
+        CHECK(r.ok && c.result()->labels().size() == 2);
+        std::string e2;
+        auto stems = c.load_stem_buffers(e2);
+        CHECK(std::fabs(stems[1].samples[2 * 40000] - 5 * stems[0].samples[2 * 40000]) < 1e-5);
+        CHECK(c.select_model(six.key));
+        c.set_mode(6);
+        CHECK(c.remove_model(six.key).empty());
+    }
+
+    // ---- Every downloaded Demucs model through the real engine ---------------
+    if (const char* models = std::getenv("MM_DEMUCS_MODELS"); models && *models) {
+        p.models_dir = models;
+        use(MM_WORKER_PATH);
+        for (auto device : {ComputeDevice::gpu, ComputeDevice::cpu})
+            for (auto& m : demucs_models()) {
+                if (!c.select_model(m.key)) continue;
+                c.set_mode(static_cast<int>(m.parts.size()));
+                c.set_device(device);
+                r = separate(c);
+                std::fprintf(stderr, "%s on %s: %.2f s %s\n", m.key, device == ComputeDevice::gpu ? "gpu" : "cpu", r.seconds, r.message.c_str());
+                CHECK(r.ok && c.result()->labels().size() == m.parts.size() && c.result()->device == device);
+                if (device != ComputeDevice::cpu) continue;
+                r = separate(c, 1.5);
+                std::fprintf(stderr, "  cancelled in %.2f s\n", r.seconds);
+                CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 3.0);
+            }
+    }
+
     // ---- The real engine stops mid-window when cancelled ---------------------
     if (!real_model.empty()) {
         p.model_root = real_model;
