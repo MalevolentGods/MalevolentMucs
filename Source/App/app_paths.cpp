@@ -50,6 +50,20 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
             if (fs::is_regular_file(c / "demucs.ggml", ec)) { p.model_root = c.string(); break; }
     }
 
+    fs::path support = home / "Library" / "Application Support";
+#if defined(_WIN32)
+    if (const wchar_t* local = ::_wgetenv(L"LOCALAPPDATA"); local && *local) support = local;
+#endif
+    p.stem_fission_dir = support / "Malevolent Mucs" / "stem-fission";
+    p.worker_dir = bin.parent_path() / "Resources";
+    std::vector<fs::path> worker_dirs{p.worker_dir, bin};
+#if defined(MM_SOURCE_WORKER_DIR)
+    worker_dirs.emplace_back(MM_SOURCE_WORKER_DIR);
+#endif
+    std::error_code ec;
+    for (const auto& d : worker_dirs)
+        if (fs::is_regular_file(d / "stem_fission_worker.py", ec)) { p.worker_dir = d; break; }
+
     p.cache_dir = home / ".mm" / "cache";
     p.scratch_dir = home / ".mm" / "scratch";
     p.export_dir = home / "Music" / "Malevolent Mucs";

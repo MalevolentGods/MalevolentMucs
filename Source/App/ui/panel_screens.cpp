@@ -106,7 +106,7 @@ FirstRunScreen::FirstRunScreen(const juce::String& model_folder)
     intro_.set_text("Splitting needs the Balanced model. After that, it works without internet.");
     reason_.set_text(u8("Downloads aren’t built yet. Put demucs.ggml in ") + short_path(model_folder)
                      + u8(", then select Check again."));
-    optional_.set_text(u8("Stem Fission Small and Large aren’t available yet."));
+    optional_.set_text(u8("Select Later to set up Stem Fission instead. It works without Balanced."));
     download_.setEnabled(false);
     download_.setTitle("Download Balanced, not available yet");
     check_.onClick = [this] { if (on_check) on_check(); };

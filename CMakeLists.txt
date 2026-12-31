@@ -54,6 +54,8 @@ set(MM_CORE_SOURCES
   Source/Models/model_select.cpp
   Source/Models/availability.cpp
   Source/Models/installer.cpp
+  Source/Models/stem_fission_setup.cpp
+  Source/Platform/process.cpp
   Source/Jobs/sf_dispatch.cpp
   Source/Jobs/model_identity.cpp
   Source/Import/provider.cpp
@@ -103,7 +105,8 @@ add_library(mm_app_core STATIC
   Source/App/app_paths.cpp
   Source/App/models.cpp)
 target_compile_definitions(mm_app_core PRIVATE
-  MM_SOURCE_MODEL_ROOT="${PROJECT_SOURCE_DIR}/models/balanced")
+  MM_SOURCE_MODEL_ROOT="${PROJECT_SOURCE_DIR}/models/balanced"
+  MM_SOURCE_WORKER_DIR="${PROJECT_SOURCE_DIR}/Worker")
 target_link_libraries(mm_app_core PUBLIC mm_core)
 
 # ---------------------------------------------------------------------------

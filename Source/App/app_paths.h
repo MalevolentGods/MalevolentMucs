@@ -12,6 +12,8 @@ struct AppPaths {
     std::string worker_path;            // absolute path to mm-worker executable
     std::string model_root;             // verified model root (contains demucs.ggml etc.)
     std::filesystem::path user_model_dir; // where a user can add the Balanced model
+    std::filesystem::path stem_fission_dir; // optional Python runtime and weights
+    std::filesystem::path worker_dir;   // holds stem_fission_worker.py
     std::filesystem::path cache_dir;    // host-owned decoded timeline cache
     std::filesystem::path scratch_dir;  // private working dir for one job
     std::filesystem::path export_dir;   // proposed export destination
@@ -24,6 +26,7 @@ std::filesystem::path current_executable();
 //   model:  MM_MODEL_ROOT, else the first folder that holds the Balanced model
 //           of <bundle>/Resources/models/balanced, the per-user model folder,
 //           and the source tree this build came from.
+//   Stem Fission worker: <bundle>/Resources, beside the executable, or the source tree.
 AppPaths resolve_app_paths(const std::filesystem::path& executable,
                            const std::filesystem::path& home);
 

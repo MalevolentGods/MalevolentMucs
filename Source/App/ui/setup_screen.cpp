@@ -3,30 +3,36 @@
 
 namespace mm::ui {
 
-// One model. Only installed models can be chosen. A missing Balanced model
-// leads to the screen that explains how to add it.
+// One model. An installed one can be chosen. Any other leads to the screen or
+// popup that explains how to add it.
 class ModelCard final : public juce::Button {
 public:
     explicit ModelCard(const SetupModelEntry& e)
         : Button(u8(e.display_name)), entry_(e),
-          size_(e.download_bytes ? u8(size_text(*e.download_bytes)) : juce::String("Download"), PillButton::Kind::secondary) {
+          side_(e.download_bytes ? u8(size_text(*e.download_bytes)) : juce::String("Download"), PillButton::Kind::secondary) {
         setMouseClickGrabsKeyboardFocus(false);
-        setToggleState(e.installed, juce::dontSendNotification);
-        setEnabled(e.installed || e.install_offered);
-        sub_ = (e.install_offered ? "Demucs. " : "") + u8(e.parts_text) + ". "
-             + (e.installed ? "Works offline." : u8(e.status) + ".");
+        sub_ = (e.guided_setup ? "Meta. " : "Demucs. ") + u8(e.parts_text) + ". "
+             + (e.installed ? juce::String("Works offline.") : e.guided_setup ? juce::String("Uses Python.") : u8(e.status) + ".");
         setTitle(u8(e.display_name) + ". " + sub_);
-        if (!e.installed) {
-            size_.set_icon(Icon::download, 14.0f);
-            size_.setEnabled(false);
-            size_.setTitle("Download " + u8(e.display_name) + ", not available yet");
-            size_.setInterceptsMouseClicks(false, false);
-            addAndMakeVisible(size_);
+        if (e.setting_up || (e.installed && !e.guided_setup)) return;
+        if (e.installed) {
+            side_.setButtonText("Remove");
+            side_.setTitle("Remove " + u8(e.display_name));
+            side_.onClick = [this] { if (on_remove) on_remove(); };
+        } else { // shows the size; the whole card is the button
+            side_.set_icon(Icon::download, 14.0f);
+            side_.setInterceptsMouseClicks(false, false);
+            side_.setWantsKeyboardFocus(false);
+            side_.setAccessible(false);
         }
+        addAndMakeVisible(side_);
     }
+    std::function<void()> on_remove;
+    const std::string& id() const { return entry_.model_id; }
+    void set_percent(int p) { if (p != percent_) { percent_ = p; repaint(); } }
     void resized() override {
-        const int w = size_.ideal_width(16);
-        size_.setBounds(getWidth() - 18 - w, (getHeight() - 36) / 2, w, 36);
+        const int w = side_.ideal_width(16);
+        side_.setBounds(getWidth() - 18 - w, (getHeight() - 36) / 2, w, 36);
     }
     void paintButton(juce::Graphics& g, bool over, bool) override {
         const bool on = getToggleState();
@@ -47,14 +53,15 @@ public:
         g.setColour(col::mute);
         g.setFont(body_font(14.0f));
         g.drawText(sub_, r.withTrimmedLeft(48.0f).withHeight(18.0f).translated(0.0f, 37.0f), juce::Justification::centredLeft);
-        if (entry_.installed)
-            g.drawText(u8(entry_.status), r.withTrimmedRight(18.0f), juce::Justification::centredRight);
+        if (!side_.isVisible())
+            g.drawText(entry_.setting_up ? juce::String(percent_) + "%" : u8(entry_.status), r.withTrimmedRight(18.0f), juce::Justification::centredRight);
     }
 
 private:
     SetupModelEntry entry_;
     juce::String sub_;
-    PillButton size_;
+    PillButton side_;
+    int percent_ = 0;
 };
 
 SetupScreen::SetupScreen()
@@ -130,8 +137,11 @@ void SetupScreen::refresh() {
     const bool loaded = r.decoded_frames > 0;
     const bool busy = s_.importing.isNotEmpty();
     const bool over_limit = r.over_default_limit() && !r.unlimited;
-    bool installed = false;
-    for (auto& m : s_.models.models) installed = installed || m.installed;
+    bool installed = false, any_installed = false;
+    for (auto& m : s_.models.models) {
+        any_installed = any_installed || m.installed;
+        installed = installed || (m.installed && m.model_id == r.model_key);
+    }
 
     // ---- the monster's mouth
     info_.set_colour(col::mute);
@@ -159,15 +169,23 @@ void SetupScreen::refresh() {
 
     // ---- model and parts
     juce::String shown;
-    for (auto& m : s_.models.models) shown << u8(m.model_id) << (m.installed ? "+" : "-");
+    for (auto& m : s_.models.models) shown << u8(m.model_id) << (m.installed ? "+" : m.setting_up ? "~" : "-");
     if (shown != shown_models_) { // keeps keyboard focus on unrelated changes
         shown_models_ = shown;
         cards_.clear();
         for (auto& m : s_.models.models) {
             auto* c = cards_.add(new ModelCard(m));
-            c->onClick = [this, ok = m.installed] { if (!ok && on_get_model) on_get_model(); };
+            c->onClick = [this, ask = !m.installed && !m.guided_setup, id = m.model_id] {
+                if (ask) { if (on_get_model) on_get_model(); }
+                else if (on_model) on_model(id);
+            };
+            c->on_remove = [this, id = m.model_id] { if (on_remove_model) on_remove_model(id); };
             addAndMakeVisible(c, getIndexOfChildComponent(&split_title_));
         }
+    }
+    for (auto* c : cards_) {
+        c->setToggleState(installed && c->id() == r.model_key, juce::dontSendNotification);
+        c->set_percent(s_.setup_percent);
     }
     parts_.select(r.mode == 2 ? 1 : 0);
     part_names_.clear();
@@ -181,7 +199,8 @@ void SetupScreen::refresh() {
 
     // ---- what is still missing, next to the button it blocks
     juce::String missing;
-    if (!installed) missing = u8("The Balanced model isn’t installed. Select it above to add it.");
+    if (!installed && any_installed) missing = "Choose an installed model above.";
+    else if (!installed) missing = u8("The Balanced model isn’t installed. Select it above to add it.");
     else if (over_limit) missing = u8("This recording is over 120 minutes. Tick the box above to allow it.");
     else if (!loaded) missing = busy ? juce::String() : juce::String("Feed me a recording first.");
     notice_.set_colour(over_limit || !installed ? col::alert : col::mute);

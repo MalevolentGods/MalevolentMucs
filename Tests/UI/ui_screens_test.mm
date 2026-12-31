@@ -73,6 +73,7 @@ void check_layout(juce::Component& root, const juce::String& where) {
             fail(name_of(*a) + " is too narrow");
         for (int j = i + 1; j < root.getNumChildComponents(); ++j) {
             auto* b = root.getChildComponent(j);
+            if (dynamic_cast<ui::StemFissionDialog*>(b)) continue; // a popup covers the screen
             if (shown(b) && a->getBounds().intersects(b->getBounds()))
                 fail(name_of(*a) + " overlaps " + name_of(*b));
         }
@@ -112,6 +113,7 @@ public:
         paths_.user_model_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
                               + "/Library/Application Support/Malevolent Mucs/models/balanced";
         paths_.model_root = (tmp_ / "none").string();
+        paths_.stem_fission_dir = tmp_ / "stem-fission";
         ctrl_->set_paths(paths_);
         ctrl_->setup_catalog();
         window_ = std::make_unique<MainWindow>(*ctrl_);
@@ -203,6 +205,27 @@ private:
         step([this] { content().import_file((tmp_ / "rehearsal-take-3.wav").string()); });
         wait("import", [this] { return has_text("3:42, stereo, 48 kHz"); });
         shoot("Setup");
+
+        // ---- Stem Fission: the popup asks first, and a failed setup changes nothing
+        click("Stem Fission Small. Meta. 2 or 4 parts. Uses Python.");
+        step([this] {
+            EXPECT(has_text("Set up Stem Fission Small") && has_text("macOS 14 or newer") && has_text("Hugging Face"));
+            EXPECT(!fs::exists(paths_.stem_fission_dir) && !ctrl_->setting_up());
+            auto s = StemFissionSources::for_host(HostOs::macos);
+            s.uv_url = "file:///missing/uv.tar.gz";
+            ctrl_->set_setup_sources(s);
+        });
+        shoot("StemFission");
+        click("Download and set up");
+        wait("setup failure", [this] { return has_text("Stem Fission Small isn’t ready"); });
+        click("Show details");
+        shoot("StemFission-failed");
+        click("Close");
+        step([this] { EXPECT(ctrl_->selected_model() == "balanced"); });
+        click("Stem Fission Large. Meta. 2 or 4 parts. Uses Python.");
+        shoot("StemFission-large");
+        click("Not now");
+        step([this] { EXPECT(!has_text("Set up Stem Fission Large")); });
         click("Split into: 2 parts");
         step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
         click("Split into: 4 parts");

@@ -168,9 +168,29 @@ document records the implemented structure as of this build.
 - `Source/Jobs/model_identity.cpp` — labels results with producing model+revision
   and preserves the last complete set until a replacement succeeds or is discarded
   (FR-017).
-- Tests: `Tests/Unit/{stem_fission,installer}_test.cpp`. NOTE: the actual native
-  Stem Fission CPU adapter (T062) is not yet built; only the dispatch/catalog/
-  label/residual logic is implemented offline.
+- Tests: `Tests/Unit/{stem_fission,installer}_test.cpp`.
+
+### Optional Python runtime for Stem Fission
+
+Stem Fission runs in Python instead of a native adapter (T062), by the maintainer's
+decision of 2026-12-31. The rest of the app never needs it.
+
+- `Source/Models/stem_fission_setup.cpp` lists the requirements for the popup, then
+  sets everything up after the user agrees: uv (pinned, SHA-256), a private Python,
+  PyTorch from `Worker/stem_fission_requirements.txt` (hashes checked on macOS), the
+  pinned stem-fission commit, and the weights (catalog size and SHA-256). It uses the
+  system's `curl` and `tar`. Everything is in
+  `~/Library/Application Support/Malevolent Mucs/stem-fission`, or
+  `%LOCALAPPDATA%\Malevolent Mucs\stem-fission` on Windows.
+- `Worker/stem_fission_worker.py` speaks the same protocol as `mm-worker`, so
+  `run_separation` starts it through `worker_args`. Its `--self-test` compares the GPU
+  with the CPU and records in `device.txt` which one to use.
+- `Source/App/ui/stem_fission_dialog.cpp` is the popup.
+- Tests: `Tests/Unit/stem_fission_setup_test.cpp` (stand-in downloads, no network) and
+  `Tests/Worker/stem_fission_worker_test.py` (tiny random models; run it with a Python
+  that has stem-fission, for example the one the app sets up).
+- Windows: the setup code has a Windows path, but the app itself does not build there
+  yet (`separation.cpp`, `app_controller.cpp` and `mac_support.mm` are POSIX or AppKit).
 
 ## YouTube provider logic (T042-T044)
 
@@ -236,8 +256,7 @@ document records the implemented structure as of this build.
 
 ## Still disabled (blocked)
 
-Model *weights* for Stem Fission are not downloaded (constitution IV); native
-Stem Fission adapter (T062) and live YouTube trials remain. See
+A native Stem Fission adapter (T062) and live YouTube trials remain. See
 `cmake/deps/lock.json`, `Packaging/NOTICES.md`, and
 `docs/youtube_retrieval_blocker.md` (validated blocker). (JUCE/FFmpeg are now
 enabled.)

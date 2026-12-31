@@ -12,6 +12,7 @@ namespace mm::ui {
 struct SetupState {
     ReviewModel review;
     SetupModel models;
+    int setup_percent = 0;        // of the model that is being set up
     bool has_result = false;      // offers the way back to the last stems
     juce::String importing;       // file being read, or empty
     juce::String import_error;    // shown in the monster's mouth
@@ -28,6 +29,7 @@ public:
     void set_drag_over(bool over);
 
     std::function<void()> on_choose, on_cancel_import, on_separate, on_back, on_get_model;
+    std::function<void(const std::string& model_id)> on_model, on_remove_model;
     std::function<void(int)> on_parts;
     std::function<void(bool)> on_unlimited;
     std::function<void(const juce::String&)> on_folder;

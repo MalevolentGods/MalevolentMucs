@@ -22,6 +22,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
 #error "separation.cpp POSIX implementation requires a POSIX host; add Windows port"
@@ -157,6 +158,13 @@ SeparationResult run_separation(const SeparationRequest& req,
         return result;
     }
 
+    std::vector<std::string> args{req.worker_path};
+    args.insert(args.end(), req.worker_args.begin(), req.worker_args.end());
+    args.insert(args.end(), {"--protocol", "1", "--work", req.work_dir, "--model-root", req.model_root});
+    std::vector<char*> argv;
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
     ::pid_t pid = ::fork();
     if (pid < 0) {
         close_pipe(in_pipe); close_pipe(out_pipe); close_pipe(exec_pipe);
@@ -168,11 +176,7 @@ SeparationResult run_separation(const SeparationRequest& req,
         // ---- child ---- async-signal-safe calls only.
         ::dup2(in_pipe[0], 0);
         ::dup2(out_pipe[1], 1);
-        ::execl(req.worker_path.c_str(), req.worker_path.c_str(),
-                "--protocol", "1",
-                "--work", req.work_dir.c_str(),
-                "--model-root", req.model_root.c_str(),
-                static_cast<char*>(nullptr));
+        ::execv(argv[0], argv.data());
         int err = errno;
         (void)!::write(exec_pipe[1], &err, sizeof err);
         ::_exit(127);

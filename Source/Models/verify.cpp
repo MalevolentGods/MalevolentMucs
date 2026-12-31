@@ -1,11 +1,12 @@
 // verify.cpp - digest verification for model artifacts.
 #include "Models/verify.h"
 
+#include <algorithm>
 #include <array>
 #include <fstream>
 #include <iomanip>
-#include <iterator>
 #include <sstream>
+#include <vector>
 
 namespace mm {
 
@@ -28,33 +29,53 @@ static constexpr std::array<std::uint32_t, 64> K{{
 inline std::uint32_t rotr(std::uint32_t x, int n) { return (x >> n) | (x << (32 - n)); }
 } // namespace
 
-std::array<std::uint8_t, 32> compute(const std::vector<std::uint8_t>& data) {
-    std::array<std::uint8_t,32> out{};
-    std::uint32_t h[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
-                          0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-    std::uint64_t msglen = data.size();
+// Takes the data in pieces, so that multi-gigabyte weights never sit in memory.
+class Hasher {
+public:
+    void update(const std::uint8_t* data, std::size_t size) {
+        length_ += size;
+        while (size > 0) {
+            if (used_ == 0 && size >= 64) {
+                block(data);
+                data += 64;
+                size -= 64;
+                continue;
+            }
+            const std::size_t n = std::min(size, buffer_.size() - used_);
+            std::copy(data, data + n, buffer_.begin() + static_cast<std::ptrdiff_t>(used_));
+            used_ += n;
+            data += n;
+            size -= n;
+            if (used_ == 64) { block(buffer_.data()); used_ = 0; }
+        }
+    }
+    std::array<std::uint8_t, 32> finish() {
+        // Pad: 0x80, zero bytes, 8-byte big-endian bit length.
+        const std::uint64_t bits = length_ * 8;
+        const std::uint8_t one = 0x80, zero = 0;
+        update(&one, 1);
+        while (used_ != 56) update(&zero, 1);
+        std::uint8_t tail[8];
+        for (int i = 0; i < 8; ++i) tail[i] = static_cast<std::uint8_t>(bits >> (56 - 8 * i));
+        update(tail, 8);
+        std::array<std::uint8_t, 32> out{};
+        for (std::size_t i = 0; i < 32; ++i) out[i] = static_cast<std::uint8_t>(h_[i / 4] >> (24 - 8 * (i % 4)));
+        return out;
+    }
 
-    // Pad: 0x80, zero bytes, 8-byte big-endian bit length.
-    std::vector<std::uint8_t> m = data;
-    m.push_back(0x80);
-    while ((m.size() % 64) != 56) m.push_back(0x00);
-    std::uint64_t bitlen = msglen * 8;
-    for (int i = 7; i >= 0; --i) m.push_back(static_cast<std::uint8_t>((bitlen >> (i*8)) & 0xff));
-
-    for (std::size_t chunk = 0; chunk < m.size(); chunk += 64) {
+private:
+    void block(const std::uint8_t* m) {
         std::uint32_t w[64];
         for (int i = 0; i < 16; ++i)
-            w[i] = (static_cast<std::uint32_t>(m[chunk+i*4])<<24) |
-                   (static_cast<std::uint32_t>(m[chunk+i*4+1])<<16) |
-                   (static_cast<std::uint32_t>(m[chunk+i*4+2])<<8) |
-                   (static_cast<std::uint32_t>(m[chunk+i*4+3]));
+            w[i] = (static_cast<std::uint32_t>(m[i*4])<<24) | (static_cast<std::uint32_t>(m[i*4+1])<<16) |
+                   (static_cast<std::uint32_t>(m[i*4+2])<<8) | static_cast<std::uint32_t>(m[i*4+3]);
         for (int i = 16; i < 64; ++i) {
             auto s0 = rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15]>>3);
             auto s1 = rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2]>>10);
             w[i] = w[i-16] + s0 + w[i-7] + s1;
         }
-        std::uint32_t a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],hh=h[7];
-        for (int i = 0; i < 64; ++i) {
+        std::uint32_t a=h_[0],b=h_[1],c=h_[2],d=h_[3],e=h_[4],f=h_[5],g=h_[6],hh=h_[7];
+        for (std::size_t i = 0; i < 64; ++i) {
             auto S1 = rotr(e,6) ^ rotr(e,11) ^ rotr(e,25);
             auto ch = (e & f) ^ (~e & g);
             auto t1 = hh + S1 + ch + K[i] + w[i];
@@ -63,16 +84,15 @@ std::array<std::uint8_t, 32> compute(const std::vector<std::uint8_t>& data) {
             auto t2 = S0 + maj;
             hh=g; g=f; f=e; e=d+t1; d=c; c=b; b=a; a=t1+t2;
         }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
+        h_[0]+=a; h_[1]+=b; h_[2]+=c; h_[3]+=d; h_[4]+=e; h_[5]+=f; h_[6]+=g; h_[7]+=hh;
     }
-    for (int i = 0; i < 8; ++i) {
-        out[i*4]   = static_cast<std::uint8_t>(h[i]>>24);
-        out[i*4+1] = static_cast<std::uint8_t>(h[i]>>16);
-        out[i*4+2] = static_cast<std::uint8_t>(h[i]>>8);
-        out[i*4+3] = static_cast<std::uint8_t>(h[i]);
-    }
-    return out;
-}
+
+    std::array<std::uint32_t, 8> h_{0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+                                    0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    std::array<std::uint8_t, 64> buffer_{};
+    std::size_t used_ = 0;
+    std::uint64_t length_ = 0;
+};
 } // namespace sha256_impl
 
 static std::string to_hex(const std::array<std::uint8_t,32>& d) {
@@ -82,14 +102,21 @@ static std::string to_hex(const std::array<std::uint8_t,32>& d) {
     return ss.str();
 }
 
-VerifyResult sha256_of_file(const std::filesystem::path& path) {
+VerifyResult sha256_of_file(const std::filesystem::path& path, const std::function<bool()>& keep_going) {
     VerifyResult r;
     std::ifstream in(path, std::ios::binary);
     if (!in) { r.message = "cannot open file"; return r; }
-    std::vector<std::uint8_t> buf((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
-    r.bytes = static_cast<std::uint64_t>(buf.size());
-    r.sha256 = to_hex(sha256_impl::compute(buf));
+    sha256_impl::Hasher hasher;
+    std::vector<char> buf(1 << 20);
+    while (in) {
+        if (keep_going && !keep_going()) { r.message = "stopped"; return r; }
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const auto got = static_cast<std::size_t>(in.gcount());
+        hasher.update(reinterpret_cast<const std::uint8_t*>(buf.data()), got);
+        r.bytes += got;
+    }
+    if (in.bad()) { r.message = "cannot read file"; return r; }
+    r.sha256 = to_hex(hasher.finish());
     r.ok = true;
     return r;
 }

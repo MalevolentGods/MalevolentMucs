@@ -63,6 +63,12 @@ mm_register_test(recovery offline
 mm_register_test(stem_fission offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/stem_fission_test.cpp)
 
+# --- Unit: guided Stem Fission setup, offline with stand-ins ---------------
+if(NOT WIN32)
+  mm_register_test(stem_fission_setup offline
+      ${CMAKE_CURRENT_SOURCE_DIR}/Unit/stem_fission_setup_test.cpp)
+endif()
+
 # --- Unit: model installer (US4, T055/T057) ---------------------------------
 mm_register_test(installer offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/installer_test.cpp)

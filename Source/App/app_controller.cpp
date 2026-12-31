@@ -9,6 +9,7 @@
 #include "Export/verify_export.h"
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
+#include "Platform/process.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -26,6 +27,8 @@ namespace {
 // The Balanced default model catalog id / entry basename (worker/demucs_adapter
 // reads model_root/demucs.ggml).
 constexpr const char* kBalancedKey = "balanced";
+constexpr const char* kSmallKey = "stem-fission-v1-small";
+constexpr const char* kLargeKey = "stem-fission-v1-large";
 constexpr const char* kBalancedFile = "demucs.ggml";
 constexpr const char* kBalancedName = "Balanced";
 constexpr std::uint64_t kBalancedBytes = 83994361; // docs/models/balanced_manifest.md
@@ -187,6 +190,7 @@ void AppController::setup_catalog() {
     add_stem_fission_entries(c);
     catalog_ = c;
     set_mode(4);
+    if (review_.model_key.empty()) review_.model_key = kBalancedKey;
 }
 
 std::string AppController::ensure_balanced_available() {
@@ -238,13 +242,93 @@ SetupModel AppController::setup_model() const {
         b->installed = balanced_install_.is_active();
         b->status = b->installed ? "Installed" : "Not installed";
     }
-    // The Stem Fission engine and downloads do not exist yet.
-    for (auto [id, name] : {std::pair{"stem-fission-v1-small", "Stem Fission Small"},
-                            std::pair{"stem-fission-v1-large", "Stem Fission Large"}})
-        if (auto* e = add(id, name)) e->status = "Not available yet";
+    for (const char* id : {kSmallKey, kLargeKey})
+        if (auto* e = add(id, model_name(id).c_str())) {
+            e->guided_setup = true;
+            e->installed = model_installed(id);
+            e->setting_up = setting_up() && setup_model_id() == id;
+            e->status = e->installed ? "Installed" : e->setting_up ? "Setting up" : "Not set up";
+        }
     m.initial_choice = setup_deferred_ ? SetupDecision::later : SetupDecision::install;
     m.completed = setup_deferred_ || balanced_installed();
     return m;
+}
+
+// ---- Stem Fission setup ------------------------------------------------------
+
+std::string AppController::model_name(const std::string& id) {
+    if (id == kSmallKey) return "Stem Fission Small";
+    if (id == kLargeKey) return "Stem Fission Large";
+    return kBalancedName;
+}
+
+bool AppController::model_installed(const std::string& id) const {
+    if (id == kBalancedKey) return balanced_installed();
+    const ModelEntry* e = catalog_.find_id(id);
+    return e && !paths_.stem_fission_dir.empty() && setup_.installed(*e);
+}
+
+bool AppController::select_model(const std::string& id) {
+    if (!model_installed(id)) return false;
+    review_.model_key = id;
+    return true;
+}
+
+SetupPlan AppController::model_plan(const std::string& id) const {
+    const ModelEntry* e = catalog_.find_id(id);
+    return e ? setup_.plan(*e, detect_host(setup_.root())) : SetupPlan{};
+}
+
+std::string AppController::setup_model_id() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return setup_id_;
+}
+
+SetupProgress AppController::setup_progress() const {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    return setup_progress_;
+}
+
+void AppController::start_model_setup(const std::string& id) {
+    const ModelEntry* e = catalog_.find_id(id);
+    if (!e || setting_up()) return;
+    if (setup_thread_.joinable()) setup_thread_.join();
+    cancel_setup_.store(false);
+    {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        setup_id_ = id;
+        setup_progress_ = {};
+    }
+    setting_up_.store(true);
+    setup_thread_ = std::thread([this, id, entry = *e] {
+        SetupResult r;
+        try {
+            r = setup_.install(entry, detect_host(setup_.root()),
+                [this](const SetupProgress& p) {
+                    {
+                        std::lock_guard<std::mutex> lock(state_mutex_);
+                        setup_progress_ = p;
+                    }
+                    if (on_setup_progress) on_setup_progress(p);
+                },
+                [this] { return cancel_setup_.load(); });
+        } catch (const std::exception&) {
+            r = {};
+            r.message = "Setup failed: not enough memory or disk space.";
+        }
+        setting_up_.store(false);
+        if (on_setup_done) on_setup_done(id, r);
+    });
+}
+
+std::string AppController::remove_model(const std::string& id) {
+    const ModelEntry* e = catalog_.find_id(id);
+    if (!e || id == kBalancedKey) return "This model cannot be removed here.";
+    if (setting_up()) return "Wait for the running setup to finish first.";
+    if (separating()) return "Wait for the running separation to finish first.";
+    const auto err = setup_.remove(*e);
+    if (review_.model_key == id) review_.model_key = kBalancedKey;
+    return err;
 }
 
 // ---- import ------------------------------------------------------------------
@@ -284,7 +368,6 @@ std::string AppController::accept_import(LocalImportResult&& res, bool unlimited
     review_.sample_rate = rec->rate;
     review_.channels = rec->channels;
     review_.unlimited = unlimited;
-    review_.model_key = kBalancedKey;
     set_mode(review_.mode);
     review_.default_destination = paths_.export_dir.string();
     if (review_.destination.empty()) review_.destination = review_.default_destination;
@@ -311,7 +394,8 @@ AppController::~AppController() {
     cancel();
     cancel_import();
     cancel_export();
-    for (auto* t : {&separation_thread_, &import_thread_, &export_thread_})
+    cancel_model_setup();
+    for (auto* t : {&separation_thread_, &import_thread_, &export_thread_, &setup_thread_})
         if (t->joinable()) t->join();
 }
 
@@ -360,11 +444,22 @@ void AppController::start_separation() {
     req.model_root = paths_.model_root;
     req.job_id = "app-" + std::to_string(job_seq_);
     req.input = "input.f32";
-    req.model_key = kBalancedKey;
+    req.model_key = review_.model_key;
     req.revision = "balanced-r1";
     req.mode = 4; // the engine always makes four; two parts are combined here
     req.threads = 1;
     req.shift_frames = 0;
+    if (req.model_key != kBalancedKey) {
+        const ModelEntry* e = catalog_.find_id(req.model_key);
+        req.revision = e ? e->version : "";
+        // PyTorch uses these only when it runs on the processor.
+        req.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+        if (e) {
+            req.worker_path = path_utf8(setup_.python());
+            req.worker_args = {"-I", path_utf8(setup_.worker_script())};
+            req.model_root = path_utf8(setup_.model_dir(*e));
+        }
+    }
 
     separation_thread_ = std::thread([this, job, out]() mutable {
         SeparationResult res;
@@ -416,7 +511,7 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     out.source_name = rec.name;
     out.frames = rec.frames;
     out.rate = rec.rate;
-    out.model_name = kBalancedName;
+    out.model_name = model_name(req.model_key);
     out.original = work / "original.f32";
 
     // Authoritative timeline -> headerless interleaved stereo f32 at the model
@@ -442,6 +537,12 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
         [&](const std::string& stage, std::uint64_t done, std::uint64_t total) { report(stage, done, total); },
         [&]() { return cancel_.load(std::memory_order_relaxed); });
     std::filesystem::remove(work / req.input, ec);
+    if (res.status == SeparationStatus::failed && req.model_key != kBalancedKey) {
+        if (res.code == FailureCode::resource_limit)
+            res.message = "This computer ran out of memory. Close other apps, or choose a smaller model.";
+        else if (res.code == FailureCode::model_invalid)
+            res.message = "Part of " + out.model_name + " is missing. Remove it in the model list, then set it up again.";
+    }
     if (res.status != SeparationStatus::complete || !res.stems) return res;
 
     auto& files = res.stems->label_to_file;
