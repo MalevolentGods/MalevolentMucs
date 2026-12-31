@@ -1,6 +1,8 @@
 // publish.cpp - atomic no-replace folder publication (T033).
 #include "Export/publish.h"
 
+#include "Platform/platform.h"
+
 #include <filesystem>
 
 #if defined(__APPLE__)
@@ -34,7 +36,7 @@ PublishResult publish_folder(const std::filesystem::path& staging,
 
     // Exclusive no-replace rename (research.md §4). macOS stale handle check
     // not required here; the rename fails if dst exists (we pre-checked).
-    std::filesystem::rename(staging, dst, ec);
+    rename_folder(staging, dst, ec);
     if (ec) { r.message = "rename failed: " + ec.message(); return r; }
     r.ok = true;
     r.published = dst;

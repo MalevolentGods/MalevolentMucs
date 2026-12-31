@@ -1,16 +1,13 @@
 // main.cpp - Malevolent Mucs desktop app (T017).
 #include "App/main_window.h"
+#include "Platform/platform.h"
 
-#include <cstdlib>
 #include <filesystem>
 
 namespace {
 
 mm::AppPaths prepare_paths() {
-    const char* home = std::getenv("HOME");
-    auto p = mm::resolve_app_paths(mm::current_executable(),
-                                   home ? std::filesystem::path(home)
-                                        : std::filesystem::temp_directory_path());
+    auto p = mm::resolve_app_paths(mm::current_executable(), mm::home_dir());
     std::error_code ec;
     std::filesystem::create_directories(p.cache_dir, ec);
     std::filesystem::create_directories(p.scratch_dir, ec);

@@ -113,7 +113,7 @@ document records the implemented structure as of this build.
   request, forwards progress, validates the returned stem set (every declared
   file must be present in the private work dir) before building an immutable
   `StemSet`, and handles cancellation with bounded child reaping (SIGKILL after
-  5 s grace). POSIX (macOS/Linux); a Windows CreateProcess port is a follow-on.
+  5 s grace). macOS, Linux and Windows (docs/windows.md).
 - `Tests/Integration/separation_test.cpp` covers complete / safe-fail /
   missing-input / optimistic-cancel across both engine and non-engine builds.
   In non-engine builds `run_balanced` returns a safe MODEL_INVALID and the host
@@ -204,8 +204,8 @@ document records the implemented structure as of this build.
   decoder as a local import. The download is deleted afterwards.
 - `Tests/Unit/youtube_test.cpp` covers all of it with scripted tools and no network.
   `mm_youtube_live` (`Tools/youtube_live.cpp`) imports a real video, by hand only.
-- The Windows code has not been compiled: the rest of the app does not build there yet
-  (`Source/Jobs/separation.cpp` has no Windows version).
+- On Windows the scripted tests and the GitHub requests were run on a real PC; yt-dlp and
+  Deno themselves were not downloaded there yet.
 
 ## GUI (JUCE 8, AGPLv3) & desktop app
 

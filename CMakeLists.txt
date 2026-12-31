@@ -8,6 +8,15 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+if(MSVC)
+  # The C++ runtime is linked in, so users need no Visual C++ package.
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  # Programs share one folder with the FFmpeg DLLs they load.
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/utf-8;/bigobj>" "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/Zc:__cplusplus;/EHsc>")
+  add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0A00)
+endif()
+
 # ---------------------------------------------------------------------------
 # Options
 # ---------------------------------------------------------------------------
@@ -17,6 +26,7 @@ option(MM_ENABLE_LIBCURL "Build HTTPS downloads of the YouTube tools (libcurl)" 
 option(MM_ENABLE_ENGINE "Build native inference adapter (Eigen/BLAS; requires vendored demucs_cpp)" OFF)
 option(MM_ENABLE_BLAS "Link a BLAS backend for Eigen inference (Accelerate on arm64)" ON)
 option(MM_ENABLE_METAL "Build the Apple GPU path of the inference adapter (macOS)" ON)
+option(MM_ENABLE_AVX2 "Use AVX2 in the inference adapter (Windows x64)" ON)
 option(MM_ENABLE_QUALIFICATION "Build qualification/engine test group (requires model artifacts)" OFF)
 option(MM_BUILD_TESTS "Build the test suites" ON)
 
@@ -41,6 +51,8 @@ set(MM_PROTOCOL_SOURCES
   Source/Protocol/diagnostics.cpp
 )
 set(MM_CORE_SOURCES
+  Source/Platform/platform.cpp
+  Source/Platform/win_launch.cpp
   Source/Jobs/recording.cpp
   Source/Jobs/job.cpp
   Source/Jobs/separation.cpp
@@ -82,6 +94,10 @@ set(MM_CORE_SOURCES
 add_library(mm_protocol STATIC ${MM_PROTOCOL_SOURCES})
 target_include_directories(mm_protocol PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 target_compile_definitions(mm_protocol PRIVATE MM_BUILD)
+if(MSVC)
+  # Every program here links mm_protocol: UTF-8 as the code page (Platform/platform.h).
+  target_sources(mm_protocol INTERFACE "${PROJECT_SOURCE_DIR}/cmake/windows/mucs.manifest")
+endif()
 
 # ---------------------------------------------------------------------------
 # Eigen3 (vendored, header-only) - provided for engine + future DSP targets.
@@ -146,6 +162,10 @@ if(MM_ENABLE_ENGINE)
     ${MM_DEPENDS_DIR}/demucs_cpp/src
     ${MM_DEPENDS_DIR}/eigen)
 
+  if(MSVC AND CMAKE_SYSTEM_PROCESSOR MATCHES "AMD64|x86_64" AND MM_ENABLE_AVX2)
+    target_compile_options(mm_demucs PUBLIC /arch:AVX2)
+  endif()
+
   # BLAS backend for Eigen dense inference (demucs core is dense matmul).
   # - macOS arm64: Accelerate framework (system-provided, no package).
   # - Windows/other: find BLAS (OpenBLAS baseline per research.md §3).
@@ -188,7 +208,21 @@ endif()
 # ---------------------------------------------------------------------------
 # FFmpeg media decode path (network-disabled, LGPL-only; vendored build).
 # ---------------------------------------------------------------------------
-if(MM_ENABLE_FFMPEG)
+if(MM_ENABLE_FFMPEG AND WIN32)
+  set(MM_FFMPEG_DLLS avformat-61 avcodec-61 swresample-5 avutil-59)
+  list(TRANSFORM MM_FFMPEG_DLLS REPLACE "(.+)" "${MM_DEPENDS_DIR}/ffmpeg/bin/\\1.dll")
+  if(NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/avcodec.lib")
+    message(WARNING "FFmpeg not found at ${MM_DEPENDS_DIR}/ffmpeg; decode/timeline disabled")
+  else()
+    foreach(lib avformat avcodec swresample avutil)
+      target_link_libraries(mm_core PUBLIC "${MM_DEPENDS_DIR}/ffmpeg/lib/${lib}.lib")
+    endforeach()
+    target_compile_definitions(mm_core PUBLIC MM_HAVE_FFMPEG=1)
+    target_include_directories(mm_core PUBLIC "${MM_DEPENDS_DIR}/ffmpeg/include")
+    set(MM_FFMPEG_ENABLED TRUE)
+    file(COPY ${MM_FFMPEG_DLLS} DESTINATION "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+  endif()
+elseif(MM_ENABLE_FFMPEG)
   if(NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.dylib" AND
      NOT EXISTS "${MM_DEPENDS_DIR}/ffmpeg/lib/libavcodec.so")
     message(WARNING "FFmpeg not found at ${MM_DEPENDS_DIR}/ffmpeg; decode/timeline disabled")
@@ -210,7 +244,10 @@ if(MM_ENABLE_FFMPEG)
   endif()
 endif()
 
-if(MM_ENABLE_LIBCURL)
+if(WIN32)
+  target_compile_definitions(mm_core PRIVATE MM_HAVE_WINHTTP=1)
+  target_link_libraries(mm_core PUBLIC winhttp)
+elseif(MM_ENABLE_LIBCURL)
   find_library(CURL_LIBRARY NAMES curl)
   find_path(CURL_INCLUDE_DIR NAMES curl/curl.h)
   if(CURL_LIBRARY AND CURL_INCLUDE_DIR)
@@ -246,3 +283,6 @@ endif()
 # ---------------------------------------------------------------------------
 include(GNUInstallDirs)
 install(TARGETS mm-worker RUNTIME DESTINATION bin)
+if(WIN32 AND MM_FFMPEG_ENABLED)
+  install(FILES ${MM_FFMPEG_DLLS} DESTINATION bin)
+endif()

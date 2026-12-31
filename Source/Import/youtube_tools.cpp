@@ -3,6 +3,7 @@
 
 #include "Import/process.h"
 #include "Models/verify.h"
+#include "Platform/platform.h"
 
 #include <algorithm>
 #include <cctype>
@@ -226,7 +227,7 @@ std::string YouTubeTools::install(const Tool& t, const std::string& tag, const I
     const fs::path target = dir_ / t.name / tag;
     fs::create_directories(target.parent_path(), ec);
     fs::remove_all(target, ec);
-    fs::rename(staging.dir / "tool", target, ec);
+    rename_folder(staging.dir / "tool", target, ec);
     if (ec) return no_room;
     const auto before = state_;
     state_[t.name] = tag;

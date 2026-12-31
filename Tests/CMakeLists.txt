@@ -6,6 +6,23 @@
 
 find_package(Threads REQUIRED)
 
+# Windows runs the shell scripts of the tests through this helper and Git's sh.
+if(WIN32)
+  find_package(Git REQUIRED)
+  get_filename_component(MM_GIT_DIR "${GIT_EXECUTABLE}/../.." ABSOLUTE)
+  find_program(MM_TEST_SH sh.exe PATHS "${MM_GIT_DIR}/bin" "${MM_GIT_DIR}/../bin" NO_DEFAULT_PATH REQUIRED)
+  add_executable(mm_script_host Support/script_host.cpp)
+  target_include_directories(mm_script_host PRIVATE "${PROJECT_SOURCE_DIR}")
+  target_link_libraries(mm_script_host PRIVATE mm_core)
+  target_compile_definitions(mm_script_host PRIVATE MM_TEST_SH="${MM_TEST_SH}" MM_SCRIPT_HOST="")
+endif()
+function(mm_uses_scripts target)
+  if(WIN32)
+    add_dependencies(${target} mm_script_host)
+    target_compile_definitions(${target} PRIVATE MM_SCRIPT_HOST="$<TARGET_FILE:mm_script_host>")
+  endif()
+endfunction()
+
 function(mm_register_test name label)
     set(tname "mm_${name}")
     add_executable(${tname} ${ARGN})
@@ -71,6 +88,7 @@ mm_register_test(installer offline
 mm_register_test(youtube offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/youtube_test.cpp)
 target_link_libraries(mm_youtube PRIVATE mm_app_core)
+mm_uses_scripts(mm_youtube)
 
 # --- Live: real GitHub and YouTube. Run by hand, never by ctest --------------
 add_executable(mm_youtube_live ${PROJECT_SOURCE_DIR}/Tools/youtube_live.cpp)
@@ -102,8 +120,9 @@ if(MM_FFMPEG_ENABLED)
   mm_register_test(local_workflow offline
       ${CMAKE_CURRENT_SOURCE_DIR}/Integration/local_workflow_test.cpp)
   target_link_libraries(mm_local_workflow PRIVATE mm_app_core)
+  mm_uses_scripts(mm_local_workflow)
   target_compile_definitions(mm_local_workflow PRIVATE
-      MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+      MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
   add_dependencies(mm_local_workflow mm-worker)
 
   # End-to-end import->separate->export with the real worker + model. Requires
@@ -112,19 +131,26 @@ if(MM_FFMPEG_ENABLED)
       ${PROJECT_SOURCE_DIR}/Tools/e2e_ui_workflow.cpp)
   target_link_libraries(mm_e2e_workflow PRIVATE mm_app_core)
   target_compile_definitions(mm_e2e_workflow PRIVATE
-      MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+      MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
   add_dependencies(mm_e2e_workflow mm-worker)
 endif()
 
 # --- UI: drives the real window through every screen, checks the layout at the
-# default and the smallest size, and saves screenshots (macOS). Needs a login
-# session, so it has its own label.
-if(MM_ENABLE_GUI AND APPLE AND MM_FFMPEG_ENABLED)
+# default and the smallest size, and saves screenshots. Needs a login session, so it has its own label.
+if(MM_ENABLE_GUI AND (APPLE OR WIN32) AND MM_FFMPEG_ENABLED)
   juce_add_gui_app(mm_ui_screens PRODUCT_NAME "mm_ui_screens" BUNDLE_ID "org.malevolentmucs.uitest"
     PLIST_TO_MERGE "<plist><dict><key>LSUIElement</key><true/></dict></plist>")
-  target_sources(mm_ui_screens PRIVATE UI/ui_screens_test.mm ${MM_APP_UI_SOURCES})
+  target_sources(mm_ui_screens PRIVATE UI/ui_screens_test.cpp ${MM_APP_UI_SOURCES})
   target_compile_definitions(mm_ui_screens PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+  target_include_directories(mm_ui_screens PRIVATE "${PROJECT_SOURCE_DIR}")
   target_link_libraries(mm_ui_screens PRIVATE ${MM_APP_UI_LIBS})
+  mm_uses_scripts(mm_ui_screens)
+  if(APPLE)
+    set_source_files_properties(UI/ui_screens_test.cpp PROPERTIES LANGUAGE OBJCXX)
+  else()
+    add_custom_command(TARGET mm_ui_screens POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MM_FFMPEG_DLLS} "$<TARGET_FILE_DIR:mm_ui_screens>" VERBATIM)
+  endif()
   add_test(NAME mm_ui_screens COMMAND mm_ui_screens "${CMAKE_CURRENT_BINARY_DIR}/ui_screens")
   set_tests_properties(mm_ui_screens PROPERTIES LABELS "gui" TIMEOUT 120)
 endif()
@@ -138,7 +164,7 @@ target_include_directories(mm_separation PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # Point MM_WORKER_PATH at the built worker in the same build tree.
 target_compile_definitions(mm_separation PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_separation PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_separation mm-worker)
 # Separate label so it can be gated; runs within "offline" when no model needed.
@@ -152,7 +178,7 @@ add_executable(mm_us1_roundtrip
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/us1_roundtrip_test.cpp)
 target_include_directories(mm_us1_roundtrip PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(mm_us1_roundtrip PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_us1_roundtrip PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_us1_roundtrip mm-worker)
 add_test(NAME mm_us1_roundtrip COMMAND mm_us1_roundtrip)
@@ -163,7 +189,7 @@ add_executable(mm_us2_recovery
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/us2_recovery_test.cpp)
 target_include_directories(mm_us2_recovery PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(mm_us2_recovery PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_us2_recovery PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_us2_recovery mm-worker)
 add_test(NAME mm_us2_recovery COMMAND mm_us2_recovery)
@@ -174,7 +200,7 @@ add_executable(mm_us4_setup
     ${CMAKE_CURRENT_SOURCE_DIR}/Integration/us4_setup_test.cpp)
 target_include_directories(mm_us4_setup PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(mm_us4_setup PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_us4_setup PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_us4_setup mm-worker)
 add_test(NAME mm_us4_setup COMMAND mm_us4_setup)
@@ -186,7 +212,7 @@ add_executable(mm_us_balanced_gate
     ${CMAKE_CURRENT_SOURCE_DIR}/Qualification/us_balanced_gate_test.cpp)
 target_include_directories(mm_us_balanced_gate PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(mm_us_balanced_gate PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_us_balanced_gate PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_us_balanced_gate mm-worker)
 add_test(NAME mm_us_balanced_gate COMMAND mm_us_balanced_gate)
@@ -209,7 +235,7 @@ add_executable(mm_us2_cancel
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/us2_cancel_test.cpp)
 target_include_directories(mm_us2_cancel PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_compile_definitions(mm_us2_cancel PRIVATE
-    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+    MM_WORKER_PATH="$<TARGET_FILE:mm-worker>")
 target_link_libraries(mm_us2_cancel PRIVATE mm_core mm_protocol Threads::Threads)
 add_dependencies(mm_us2_cancel mm-worker)
 add_test(NAME mm_us2_cancel COMMAND mm_us2_cancel)

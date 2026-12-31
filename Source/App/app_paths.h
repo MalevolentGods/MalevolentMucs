@@ -21,9 +21,10 @@ struct AppPaths {
 std::filesystem::path current_executable();
 
 // Pure path selection, independent of the working directory:
-//   worker: MM_WORKER_PATH, else mm-worker beside the executable.
+//   worker: MM_WORKER_PATH, else mm-worker(.exe) beside the executable.
 //   model:  MM_MODEL_ROOT, else the first folder that holds the Balanced model
-//           of <bundle>/Resources/models/balanced, the per-user model folder,
+//           of <bundle>/Resources/models/balanced (on Windows,
+//           models/balanced beside the executable), the per-user model folder,
 //           and the source tree this build came from.
 AppPaths resolve_app_paths(const std::filesystem::path& executable,
                            const std::filesystem::path& home);

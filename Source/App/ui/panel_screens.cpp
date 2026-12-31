@@ -4,6 +4,12 @@
 #include "Export/raw_export.h"
 
 namespace mm::ui {
+
+#if defined(_WIN32)
+static constexpr const char* kReveal = "Show in Explorer";
+#else
+static constexpr const char* kReveal = "Show in Finder";
+#endif
 namespace {
 TextBlock paragraph(juce::Colour c = col::mute) { return TextBlock(body_font(17), c, 1.45f); }
 constexpr int kGap = 20;
@@ -322,7 +328,7 @@ private:
 
 ExportedScreen::ExportedScreen()
     : PanelScreen(Mood::happy), where_(paragraph()), summary_(paragraph()), files_(std::make_unique<Files>()),
-      reveal_("Show in Finder", PillButton::Kind::primary, 17.0f), back_("Back to stems", PillButton::Kind::secondary, 17.0f) {
+      reveal_(kReveal, PillButton::Kind::primary, 17.0f), back_("Back to stems", PillButton::Kind::secondary, 17.0f) {
     where_.set_max_lines(3);
     reveal_.onClick = [this] { if (on_reveal) on_reveal(); };
     back_.onClick = [this] { if (on_back) on_back(); };

@@ -27,7 +27,7 @@ bool compute_peaks(const std::filesystem::path& file, FrameCount frames, std::si
                 err = "A part contains invalid audio.";
                 return false;
             }
-            auto bin = static_cast<std::size_t>(static_cast<__int128>(pos + i) * bins / frames);
+            auto bin = static_cast<std::size_t>((pos + i) * bins / frames);
             peaks[bin] = std::max(peaks[bin], v);
         }
         pos += n;

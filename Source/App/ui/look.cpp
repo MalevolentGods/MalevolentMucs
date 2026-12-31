@@ -56,7 +56,7 @@ void draw_icon(juce::Graphics& g, Icon icon, juce::Rectangle<float> area, juce::
 juce::String short_path(const juce::String& path) {
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
     if (path == home) return "~";
-    return path.startsWith(home + "/") ? "~" + path.substring(home.length()) : path;
+    return path.startsWith(home + juce::File::getSeparatorString()) ? "~" + path.substring(home.length()) : path;
 }
 
 // ---- LookAndFeel -------------------------------------------------------------

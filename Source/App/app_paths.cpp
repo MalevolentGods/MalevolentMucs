@@ -7,6 +7,8 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#elif defined(_WIN32)
+#include <windows.h>
 #endif
 
 namespace mm {
@@ -20,6 +22,10 @@ fs::path current_executable() {
     std::vector<char> buf(size + 1, '\0');
     if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
     return fs::weakly_canonical(buf.data(), ec);
+#elif defined(_WIN32)
+    std::vector<wchar_t> buf(32768); // the longest path Windows has
+    const DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    return n == 0 || n == buf.size() ? fs::path() : fs::weakly_canonical(fs::path(buf.data()), ec);
 #else
     return fs::read_symlink("/proc/self/exe", ec);
 #endif
@@ -29,8 +35,15 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
     AppPaths p;
     const fs::path bin = executable.parent_path();
 
+#if defined(_WIN32)
+    constexpr const char* kWorker = "mm-worker.exe";
+    const fs::path shipped_models = bin / "models" / "balanced";
+#else
+    constexpr const char* kWorker = "mm-worker";
+    const fs::path shipped_models = bin.parent_path() / "Resources" / "models" / "balanced";
+#endif
     const char* worker = std::getenv("MM_WORKER_PATH");
-    p.worker_path = worker && *worker ? std::string(worker) : (bin / "mm-worker").string();
+    p.worker_path = worker && *worker ? std::string(worker) : (bin / kWorker).string();
 
 #if defined(_WIN32)
     const fs::path user_data = home / "AppData" / "Local" / "Malevolent Mucs";
@@ -45,8 +58,7 @@ AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
         p.model_root = model;
     } else {
         p.model_root = user_models.string();
-        std::vector<fs::path> candidates{
-            bin.parent_path() / "Resources" / "models" / "balanced", user_models};
+        std::vector<fs::path> candidates{shipped_models, user_models};
 #if defined(MM_SOURCE_MODEL_ROOT)
         candidates.emplace_back(MM_SOURCE_MODEL_ROOT);
 #endif

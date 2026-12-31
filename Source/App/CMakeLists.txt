@@ -30,12 +30,16 @@ set(MM_APP_UI_SOURCES
     audio_output.cpp
     main_content.cpp
     ui/look.cpp
-    ui/mac_support.mm
     ui/monster.cpp
     ui/panel_screens.cpp
     ui/setup_screen.cpp
     ui/stems_screen.cpp
     ui/widgets.cpp)
+if(APPLE)
+    list(APPEND MM_APP_UI_SOURCES ui/mac_support.mm)
+elseif(WIN32)
+    list(APPEND MM_APP_UI_SOURCES ui/win_support.cpp)
+endif()
 list(TRANSFORM MM_APP_UI_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 set(MM_APP_UI_SOURCES "${MM_APP_UI_SOURCES}" PARENT_SCOPE)
 set(MM_APP_UI_LIBS
@@ -43,9 +47,12 @@ set(MM_APP_UI_LIBS
     mm_assets
     juce::juce_audio_basics
     juce::juce_audio_devices
-    juce::juce_gui_basics
-    "-framework AppKit"
-    "-framework Metal")
+    juce::juce_gui_basics)
+if(APPLE)
+    list(APPEND MM_APP_UI_LIBS "-framework AppKit" "-framework Metal")
+elseif(WIN32)
+    list(APPEND MM_APP_UI_LIBS dwmapi)
+endif()
 set(MM_APP_UI_LIBS "${MM_APP_UI_LIBS}" PARENT_SCOPE)
 
 target_sources(mm_app PRIVATE main.cpp ${MM_APP_UI_SOURCES})
@@ -56,7 +63,12 @@ add_dependencies(mm_app mm-worker)
 set_property(TARGET mm_app APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:mm-worker>")
 add_custom_command(TARGET mm_app POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:mm-worker>" "$<TARGET_FILE_DIR:mm_app>/mm-worker"
+        "$<TARGET_FILE:mm-worker>" "$<TARGET_FILE_DIR:mm_app>/$<TARGET_FILE_NAME:mm-worker>"
     VERBATIM)
+if(WIN32 AND MM_FFMPEG_ENABLED)
+    add_custom_command(TARGET mm_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${MM_FFMPEG_DLLS} "$<TARGET_FILE_DIR:mm_app>"
+        VERBATIM)
+endif()
 
 target_link_libraries(mm_app PRIVATE ${MM_APP_UI_LIBS})

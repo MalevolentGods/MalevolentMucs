@@ -21,6 +21,12 @@
 #include <string>
 #include <thread>
 
+#if defined(_WIN32)
+#include <fcntl.h>
+#include <io.h>
+#include <windows.h>
+#endif
+
 namespace {
 using namespace mm;
 
@@ -54,6 +60,14 @@ bool input_file_exists(const Options& opt, const std::string& input) {
 
 int main(int argc, char** argv) {
     using namespace mm;
+
+#if defined(_WIN32)
+    // Protocol lines end in a bare LF, and a crash must end the process instead
+    // of opening a dialog that nobody sees.
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+#endif
 
     Options opt;
     if (!parse_args(argc, argv, opt)) { std::cerr << "usage: mm-worker --protocol 1 --work DIR --model-root DIR\n"; return 1; }

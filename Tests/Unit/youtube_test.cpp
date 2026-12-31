@@ -5,6 +5,8 @@
 #include "Import/rights_confirm.h"
 #include "Import/youtube_provider.h"
 #include "Models/verify.h"
+#include "Platform/platform.h"
+#include "Tests/Support/script.h"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +18,6 @@
 #include <map>
 #include <mutex>
 #include <thread>
-#include <unistd.h>
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
 
@@ -31,6 +32,15 @@ std::string read(const fs::path& p) {
     std::ifstream f(p, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
+
+// The files the app downloads on this system.
+#if defined(_WIN32)
+const std::string kYtDlp = "yt-dlp.exe", kDeno = "deno.exe", kDenoAsset = "deno-x86_64-pc-windows-msvc.zip";
+#elif defined(__aarch64__)
+const std::string kYtDlp = "yt-dlp_macos", kDeno = "deno", kDenoAsset = "deno-aarch64-apple-darwin.zip";
+#else
+const std::string kYtDlp = "yt-dlp_macos", kDeno = "deno", kDenoAsset = "deno-x86_64-apple-darwin.zip";
+#endif
 
 // Stands in for GitHub.
 struct FakeGitHub {
@@ -49,20 +59,25 @@ struct FakeGitHub {
             std::string(64, '0') + "  other\n" + sha256_of_file(tmp / "hash").sha256 + "  " + asset + "\n";
     }
     void yt_dlp(const std::string& tag, const std::string& body) {
-        release("yt-dlp/yt-dlp", tag, "yt-dlp_macos", "SHA2-256SUMS",
-                "#!/bin/sh\nif [ \"$1\" = --version ]; then echo " + tag + "; exit 0; fi\n" + body);
+        release("yt-dlp/yt-dlp", tag, kYtDlp, "SHA2-256SUMS",
+                test::script_bytes("if [ \"$1\" = --version ]; then echo " + tag + "; exit 0; fi\n" + body));
     }
     void deno(const std::string& tag) {
         fs::create_directories(tmp / "zip");
-        write(tmp / "zip/deno", "#!/bin/sh\necho deno\n");
-        fs::permissions(tmp / "zip/deno", fs::perms::owner_all);
+        test::write_script(tmp / "zip" / kDeno, "echo deno\n");
         fs::remove(tmp / "deno.zip");
-        if (std::system(("cd '" + (tmp / "zip").string() + "' && /usr/bin/zip -q ../deno.zip deno").c_str()) != 0) std::abort();
-#if defined(__aarch64__)
-        const std::string asset = "deno-aarch64-apple-darwin.zip";
+        ProcessRequest zip;
+        zip.working_dir = tmp / "zip";
+        zip.temp_dir = tmp;
+#if defined(_WIN32)
+        zip.program = "C:/Windows/System32/tar.exe";
+        zip.args = {"-a", "-cf", "../deno.zip", kDeno};
 #else
-        const std::string asset = "deno-x86_64-apple-darwin.zip";
+        zip.program = "/usr/bin/zip";
+        zip.args = {"-q", "../deno.zip", kDeno};
 #endif
+        if (run_process(zip).exit_code != 0) std::abort();
+        const std::string asset = kDenoAsset;
         release("denoland/deno", tag, asset, asset + ".sha256sum", read(tmp / "deno.zip"));
     }
     HttpResponse get(const HttpRequest& r) {
@@ -170,7 +185,7 @@ int tools(const fs::path& tmp) {
     // ---- a download that does not match its checksum is never kept
     hub.yt_dlp("2026.01.01", "exit 0\n");
     hub.deno("v2.9.0");
-    auto& asset = hub.files["https://github.com/yt-dlp/yt-dlp/releases/download/2026.01.01/yt-dlp_macos"];
+    auto& asset = hub.files["https://github.com/yt-dlp/yt-dlp/releases/download/2026.01.01/" + kYtDlp];
     const std::string good = asset;
     asset += "# tampered\n";
     { YouTubeTools t(dir, get); CHECK(contains(t.prepare(hooks).error, "checksum") && !t.installed()); }
@@ -206,7 +221,7 @@ int tools(const fs::path& tmp) {
     }
 
     // ---- an update that does not run, or no network: keep the working version
-    hub.release("yt-dlp/yt-dlp", "2026.03.03", "yt-dlp_macos", "SHA2-256SUMS", "#!/bin/sh\nexit 1\n");
+    hub.release("yt-dlp/yt-dlp", "2026.03.03", kYtDlp, "SHA2-256SUMS", test::script_bytes("exit 1\n"));
     for (bool offline : {false, true}) {
         hub.offline = offline;
         YouTubeTools t(dir, get);
@@ -348,13 +363,13 @@ int imports(const fs::path& tmp) {
 } // namespace
 
 int main() {
-#if defined(__APPLE__)
-    const fs::path tmp = fs::temp_directory_path() / ("mm_youtube_" + std::to_string(::getpid()));
+#if defined(__APPLE__) || defined(_M_X64)
+    const fs::path tmp = fs::temp_directory_path() / ("mm_youtube_" + std::to_string(process_id()));
     fs::create_directories(tmp);
     const int failed = links() || errors() || tools(tmp) || imports(tmp);
     fs::remove_all(tmp);
 #else
-    const int failed = links() || errors(); // the scripted tools are macOS downloads
+    const int failed = links() || errors(); // the scripted tools are macOS and Windows x64 downloads
 #endif
     if (failed) return 1;
     std::puts("youtube_test: OK");

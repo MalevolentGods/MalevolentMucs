@@ -4,6 +4,7 @@
 // the value (t + 1) * frame, so every output sample tells which frames were
 // mixed. Also checks that render() never allocates (constitution III).
 #include "Audio/playback.h"
+#include "Platform/platform.h"
 
 #include <chrono>
 #include <cmath>
@@ -14,7 +15,6 @@
 #include <new>
 #include <thread>
 #include <vector>
-#include <unistd.h>
 
 #define CHECK(cond) do { if (!(cond)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
 
@@ -196,16 +196,17 @@ int main() {
     // ---- Files, and a read error --------------------------------------------
     {
         namespace fs = std::filesystem;
-        const fs::path f = fs::temp_directory_path() / ("mm_playback_" + std::to_string(::getpid()) + ".f32");
+        const fs::path f = fs::temp_directory_path() / ("mm_playback_" + std::to_string(process_id()) + ".f32");
         std::vector<float> s;
         for (int i = 0; i < 5000; ++i) { s.push_back(static_cast<float>(i)); s.push_back(static_cast<float>(-i)); }
         std::ofstream(f, std::ios::binary).write(reinterpret_cast<const char*>(s.data()),
                                                  static_cast<std::streamsize>(s.size() * sizeof(float)));
-        auto read = read_f32_files({f});
+        StemPlayer::ReadFn read = read_f32_files({f});
         std::vector<float> got(200);
         CHECK(read(0, 4000, 100, got.data()) && got[0] == 4000.0f && got[199] == -4099.0f);
         CHECK(!read(0, 4950, 100, got.data()));
         CHECK(read(0, 0, 100, got.data()) && got[2] == 1.0f); // usable after an error
+        read = nullptr; // closes the file: Windows does not remove an open one
         fs::remove(f);
     }
 

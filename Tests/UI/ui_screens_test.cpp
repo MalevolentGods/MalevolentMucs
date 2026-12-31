@@ -1,21 +1,24 @@
-// ui_screens_test.mm - drives the real app window through every screen.
+// ui_screens_test.cpp - drives the real app window through every screen.
 //
 // Uses AppController with scripted workers, presses the real buttons, checks
 // that nothing is clipped or overlaps at the default and the smallest window
 // size, and saves a PNG of the whole window for each screen.
 //
 // Usage: mm_ui_screens OUTPUT_DIR
+#if defined(__APPLE__)
 #import <AppKit/AppKit.h>
+#endif
 
 #include "App/main_window.h"
 #include "Export/raw_export.h"
+#include "Platform/platform.h"
+#include "Tests/Support/script.h"
 
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace mm;
@@ -25,6 +28,7 @@ namespace {
 int failures = 0;
 #define EXPECT(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #c); ++failures; } } while (0)
 
+#if defined(__APPLE__)
 NSWindow* native(juce::Component& c) { return [(__bridge NSView*) c.getPeer()->getNativeHandle() window]; }
 
 void save_window(juce::Component& window, const fs::path& file) {
@@ -39,6 +43,14 @@ void save_window(juce::Component& window, const fs::path& file) {
     [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
         writeToFile:[NSString stringWithUTF8String:file.c_str()] atomically:YES];
 }
+#else
+void save_window(juce::Component& window, const fs::path& file) { // without the title bar
+    juce::File png(juce::String::fromUTF8(file.string().c_str()));
+    png.deleteFile();
+    juce::FileOutputStream out(png);
+    juce::PNGImageFormat().writeImageToStream(window.createComponentSnapshot(window.getLocalBounds()), out);
+}
+#endif
 
 template <typename T> T* find(juce::Component& root, const std::function<bool(T&)>& match) {
     for (auto* c : root.getChildren()) {
@@ -81,12 +93,6 @@ void check_layout(juce::Component& root, const juce::String& where) {
     }
 }
 
-std::string script(const fs::path& p, const std::string& body) {
-    { std::ofstream f(p); f << "#!/bin/sh\nwork=\"$4\"\nread start\n" << body; }
-    fs::permissions(p, fs::perms::owner_all);
-    return p.string();
-}
-
 std::string progress(int percent) {
     return "echo '{\"v\":1,\"type\":\"progress\",\"job\":\"app-1\",\"stage\":\"separate\",\"done\":" + std::to_string(percent)
          + ",\"total\":100}'\n";
@@ -103,7 +109,7 @@ public:
     void initialise(const juce::String&) override {
         out_ = getCommandLineParameterArray()[0].toStdString();
         fs::create_directories(out_);
-        tmp_ = fs::temp_directory_path() / ("mm_ui_" + std::to_string(::getpid()));
+        tmp_ = fs::temp_directory_path() / ("mm_ui_" + std::to_string(process_id()));
         fs::create_directories(tmp_ / "scratch");
         make_audio();
 
@@ -122,7 +128,7 @@ public:
         paths_.youtube_dir = tmp_ / "no-tools";
         ctrl_->set_paths(paths_);
         content().on_quit = [this] { quit_asked_ = true; };
-        [native(*window_) setAlphaValue:0.0]; // do not disturb the desktop
+        window_->setAlpha(0.0f); // do not disturb the desktop
         window_->setVisible(true);
         default_size_ = {content().getWidth(), content().getHeight()};
         EXPECT(window_->getPeer()->getFrameSize().getTop() + content().getHeight() == 800 && content().getWidth() == 1280);
@@ -177,7 +183,7 @@ private:
         save_window(*window_, out_ / (std::string(name) + suffix + ".png"));
     }
     void worker(const std::string& name, const std::string& body) {
-        paths_.worker_path = script(tmp_ / name, body);
+        paths_.worker_path = test::worker_script(tmp_ / name, body);
         ctrl_->set_paths(paths_);
     }
     bool has_text(const char* part) {
@@ -190,9 +196,13 @@ private:
         fs::create_directories(dir / "yt-dlp/1");
         fs::create_directories(dir / "deno/1");
         std::ofstream(dir / "installed.txt") << "yt-dlp=1\ndeno=1\ndeno_since=" << std::time(nullptr) << "\nchecked=" << std::time(nullptr) << "\n";
-        std::ofstream(dir / "deno/1/deno") << "x";
-        script(dir / "yt-dlp/1/yt-dlp", "");
-        std::ofstream(dir / "yt-dlp/1/yt-dlp") << "#!/bin/sh\n" << body;
+#if defined(_WIN32)
+        const std::string exe = ".exe";
+#else
+        const std::string exe;
+#endif
+        std::ofstream(dir / "deno/1" / ("deno" + exe)) << "x";
+        test::write_script(dir / "yt-dlp/1" / ("yt-dlp" + exe), body);
         paths_.youtube_dir = dir;
         ctrl_->set_paths(paths_);
     }
@@ -284,11 +294,13 @@ private:
         click("Split into: 2 parts");
         step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
         click("Split into: 4 parts");
-        step([this] { EXPECT(ctrl_->device() == ComputeDevice::gpu); }); // the default where there is one
-        click("Run on: CPU");
-        step([this] { EXPECT(ctrl_->device() == ComputeDevice::cpu); });
-        shoot("Setup-cpu");
-        click("Run on: GPU");
+        if (ui::gpu_supported()) {
+            step([this] { EXPECT(ctrl_->device() == ComputeDevice::gpu); }); // the default where there is one
+            click("Run on: CPU");
+            step([this] { EXPECT(ctrl_->device() == ComputeDevice::cpu); });
+            shoot("Setup-cpu");
+            click("Run on: GPU");
+        }
 
         // ---- a job that crashes at 46%
         step([this] { worker("crash.sh", progress(46) + "sleep 1\nkill -SEGV $$\n"); });
@@ -307,7 +319,7 @@ private:
         });
         click("Try again");
         wait_screen(AppScreen::stems, "stems");
-        step([this] { EXPECT(has_text("on the CPU, because the GPU failed")); });
+        if (ui::gpu_supported()) step([this] { EXPECT(has_text("on the CPU, because the GPU failed")); });
         shoot("Stems-initial");
         click("Mute Vocals");
         step([this] {

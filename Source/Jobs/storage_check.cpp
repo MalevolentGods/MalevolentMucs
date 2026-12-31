@@ -30,8 +30,11 @@ bool storage_preflight(const std::filesystem::path& path, std::uint64_t need,
     std::error_code ec;
     // Find the volume by probing the nearest existing ancestor.
     std::filesystem::path probe = path;
-    while (!probe.empty() && !std::filesystem::exists(probe, ec)) probe = probe.parent_path();
-    if (probe.empty() && !std::filesystem::exists(path, ec)) return false;
+    while (!std::filesystem::exists(probe, ec)) {
+        const auto parent = probe.parent_path();
+        if (parent == probe) return false; // an empty path, or a drive that is not there
+        probe = parent;
+    }
 
 #if defined(__APPLE__)
     struct statfs st{};
@@ -44,7 +47,10 @@ bool storage_preflight(const std::filesystem::path& path, std::uint64_t need,
     free_bytes = static_cast<std::uint64_t>(st.f_bavail) * static_cast<std::uint64_t>(st.f_frsize);
     free_bytes_known = true;
 #else
-    (void)probe; (void)need; return false;
+    const auto space = std::filesystem::space(probe, ec);
+    if (ec) return false;
+    free_bytes = space.available;
+    free_bytes_known = true;
 #endif
     return free_bytes >= need;
 }

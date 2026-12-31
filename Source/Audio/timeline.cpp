@@ -1,6 +1,8 @@
 // timeline.cpp - per-recording timeline storage (T015).
 #include "Audio/timeline.h"
 
+#include "Platform/platform.h"
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -12,9 +14,7 @@ namespace fs = std::filesystem;
 std::filesystem::path app_cache_dir() {
     // Host-owned app cache; override via env for tests.
     if (const char* d = std::getenv("MM_CACHE_DIR")) return fs::path(d);
-    const char* home = std::getenv("HOME");
-    fs::path base = home ? fs::path(home) : fs::temp_directory_path();
-    return base / ".malevolent_mucs" / "cache";
+    return home_dir() / ".malevolent_mucs" / "cache";
 }
 
 static fs::path safe_cache_file(const TimelineHandle& h) {

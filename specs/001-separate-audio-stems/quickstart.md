@@ -35,7 +35,7 @@ cmake --install build/mac-arm64 --config Release --prefix stage/mac-arm64
 open "stage/mac-arm64/Malevolent Mucs.app"
 ```
 
-On Windows with the planned Windows preset:
+On Windows (setup and limits are in `docs/windows.md`):
 
 ```powershell
 $env:MM_FIXTURES = Join-Path $HOME 'mm-fixtures'

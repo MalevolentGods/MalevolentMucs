@@ -2,6 +2,7 @@
 #include "Audio/decode.h"
 #include "Audio/timeline.h"
 #include "Export/raw_export.h"
+#include "Tests/Support/env.h"
 
 #include <cmath>
 #include <cstdio>
@@ -69,7 +70,7 @@ int main() {
     h.channels = dt.channels;
     std::string terr;
     // honor a dedicated cache dir for the test.
-    setenv("MM_CACHE_DIR", (wd / "cache").string().c_str(), 1);
+    test::set_env("MM_CACHE_DIR", (wd / "cache").string().c_str());
     CHECK(timeline_store(h, dt.samples, terr));
 
     std::vector<float> loaded;

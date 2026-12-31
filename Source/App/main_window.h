@@ -4,7 +4,7 @@
 
 #include "App/main_content.h"
 #include "App/ui/look.h"
-#include "App/ui/mac_support.h"
+#include "App/ui/native_support.h"
 
 namespace mm {
 

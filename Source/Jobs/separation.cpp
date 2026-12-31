@@ -10,8 +10,8 @@
 //  - Cancellation writes a cancel request; if it does not terminate within a
 //    bounded grace, the child is terminated and reaped.
 //
-// POSIX implementation (macOS, Linux). A Windows port (CreateProcess + named
-// pipes) is a follow-on; the orchstration state machine above is shared.
+// WorkerProcess holds the platform part (POSIX or Windows); the orchestration
+// below it is shared.
 #include "Jobs/separation.h"
 
 #include <cerrno>
@@ -21,109 +21,244 @@
 #include <filesystem>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <vector>
 
 #if defined(_WIN32)
-#error "separation.cpp POSIX implementation requires a POSIX host; add Windows port"
-#endif
+#include "Platform/win_launch.h"
+#else
 #include <csignal>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace mm {
 namespace {
 
-// Line reader over the child's stdout. Waits are bounded so the caller can poll
-// for cancellation while the worker is busy and silent.
-class FdLineReader {
-public:
-    enum class Status { line, timeout, eof };
-    explicit FdLineReader(int fd) : fd_(fd) {}
+constexpr int kPollMs = 100;
+constexpr std::chrono::milliseconds kCancelGrace{5000}; // contracts/worker.md
 
-    Status next_line(std::string& line, int timeout_ms) {
-        while (true) {
-            auto nl = pending_.find('\n');
-            if (nl != std::string::npos) {
-                line = pending_.substr(0, nl);
-                pending_.erase(0, nl + 1);
-                return Status::line;
-            }
-            pollfd p{fd_, POLLIN, 0};
-            int ready = ::poll(&p, 1, timeout_ms);
-            if (ready == 0) return Status::timeout;
-            if (ready < 0) {
-                if (errno == EINTR) continue;
-                return Status::eof;
+enum class ReadStatus { line, timeout, eof };
+
+std::vector<std::string> worker_args(const SeparationRequest& req) {
+    return {"--protocol", "1", "--work", req.work_dir, "--model-root", req.model_root};
+}
+
+// Splits the worker's output into lines.
+class LineBuffer {
+public:
+    void add(const char* data, std::size_t n) { pending_.append(data, n); }
+    bool take(std::string& line) {
+        const auto nl = pending_.find('\n');
+        if (nl == std::string::npos) return false;
+        line = pending_.substr(0, nl);
+        pending_.erase(0, nl + 1);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return true;
+    }
+
+private:
+    std::string pending_;
+};
+
+// The mm-worker child with pipes for its stdin and stdout; stderr is inherited.
+//   start()     "" or why it could not start
+//   write()     false when the worker has already exited
+//   next_line() waits at most timeout_ms, so that the caller can poll for
+//               cancellation while the worker is busy and silent
+//   stop()      closes the pipes, which tells the worker to exit, waits up to
+//               `grace`, then ends it by force
+#if defined(_WIN32)
+
+class WorkerProcess {
+public:
+    std::string start(const SeparationRequest& req) {
+        SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+        win::Handle child_in, child_out, child_err;
+        if (!CreatePipe(&child_in.h, &in_.h, &inherit, 0) || !CreatePipe(&out_.h, &child_out.h, &inherit, 0))
+            return "no pipes available";
+        SetHandleInformation(in_.h, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(out_.h, HANDLE_FLAG_INHERIT, 0);
+        // A windowed app has no stderr to pass on.
+        const HANDLE err = GetStdHandle(STD_ERROR_HANDLE), self = GetCurrentProcess();
+        if (!err || err == INVALID_HANDLE_VALUE
+            || !DuplicateHandle(self, err, self, &child_err.h, 0, TRUE, DUPLICATE_SAME_ACCESS))
+            if (!win::open_null(child_err)) return "no pipes available";
+        const DWORD error = win::launch(std::filesystem::path(req.worker_path), worker_args(req), child_in.h,
+                                        child_out.h, child_err.h, child_);
+        return error == 0 ? "" : std::system_category().message(static_cast<int>(error));
+    }
+
+    bool write(const std::string& data) {
+        DWORD sent = 0;
+        return WriteFile(in_.h, data.data(), static_cast<DWORD>(data.size()), &sent, nullptr) && sent == data.size();
+    }
+
+    ReadStatus next_line(std::string& line, int timeout_ms) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+        while (!lines_.take(line)) {
+            DWORD ready = 0, got = 0;
+            if (!PeekNamedPipe(out_.h, nullptr, 0, nullptr, &ready, nullptr)) return ReadStatus::eof;
+            if (ready == 0) { // an anonymous pipe cannot be waited on
+                if (std::chrono::steady_clock::now() >= deadline) return ReadStatus::timeout;
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
             }
             char buf[65536];
-            ssize_t n = ::read(fd_, buf, sizeof buf);
-            if (n < 0 && errno == EINTR) continue;
-            if (n <= 0) return Status::eof;
-            pending_.append(buf, static_cast<std::size_t>(n));
+            if (!ReadFile(out_.h, buf, sizeof buf, &got, nullptr) || got == 0) return ReadStatus::eof;
+            lines_.add(buf, got);
+        }
+        return ReadStatus::line;
+    }
+
+    void stop(std::chrono::milliseconds grace) {
+        in_.close();
+        out_.close();
+        if (WaitForSingleObject(child_.process.h, static_cast<DWORD>(grace.count())) != WAIT_OBJECT_0) {
+            TerminateJobObject(child_.job.h, 1);
+            WaitForSingleObject(child_.process.h, INFINITE);
         }
     }
 
 private:
-    int fd_ = -1;
-    std::string pending_;
+    win::Handle in_, out_;
+    win::Child child_;
+    LineBuffer lines_;
 };
 
-// Writes to a worker that has already exited must fail with EPIPE. The default
-// SIGPIPE action would kill the whole app instead.
-void disable_sigpipe(int fd) {
-#if defined(F_SETNOSIGPIPE)
-    ::fcntl(fd, F_SETNOSIGPIPE, 1);
 #else
-    (void)fd;
-    std::signal(SIGPIPE, SIG_IGN);
-#endif
-}
 
-bool write_all(int fd, const std::string& data) {
-    std::size_t off = 0;
-    while (off < data.size()) {
-        ssize_t n = ::write(fd, data.data() + off, data.size() - off);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return false;
-        off += static_cast<std::size_t>(n);
-    }
-    return true;
-}
+class WorkerProcess {
+public:
+    ~WorkerProcess() { close_fd(in_); close_fd(out_); }
 
-void close_fd(int& fd) {
-    if (fd >= 0) ::close(fd);
-    fd = -1;
-}
-
-void close_pipe(int (&p)[2]) { close_fd(p[0]); close_fd(p[1]); }
-
-bool open_pipe(int (&p)[2]) {
-    if (::pipe(p) != 0) return false;
-    ::fcntl(p[0], F_SETFD, FD_CLOEXEC);
-    ::fcntl(p[1], F_SETFD, FD_CLOEXEC);
-    return true;
-}
-
-// Waits up to `grace` for the child to exit, then kills and reaps it.
-void reap_child(::pid_t pid, std::chrono::milliseconds grace) {
-    const auto deadline = std::chrono::steady_clock::now() + grace;
-    int status = 0;
-    while (true) {
-        ::pid_t r = ::waitpid(pid, &status, WNOHANG);
-        if (r == pid || (r < 0 && errno != EINTR)) return;
-        if (std::chrono::steady_clock::now() > deadline) {
-            ::kill(pid, SIGKILL);
-            while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
-            return;
+    std::string start(const SeparationRequest& req) {
+        int in_pipe[2] = {-1, -1};   // host->child stdin
+        int out_pipe[2] = {-1, -1};  // child->host stdout
+        int exec_pipe[2] = {-1, -1}; // child->host errno when exec fails
+        const auto close_all = [&] { close_pipe(in_pipe); close_pipe(out_pipe); close_pipe(exec_pipe); };
+        if (!open_pipe(in_pipe) || !open_pipe(out_pipe) || !open_pipe(exec_pipe)) {
+            close_all();
+            return "no pipes available";
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
-}
+        const auto args = worker_args(req);
+        std::vector<char*> argv{const_cast<char*>(req.worker_path.c_str())};
+        for (auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+        argv.push_back(nullptr);
 
-constexpr int kPollMs = 100;
-constexpr std::chrono::milliseconds kCancelGrace{5000}; // contracts/worker.md
+        pid_ = ::fork();
+        if (pid_ < 0) {
+            const int err = errno;
+            close_all();
+            return std::strerror(err);
+        }
+        if (pid_ == 0) {
+            // ---- child ---- async-signal-safe calls only.
+            ::dup2(in_pipe[0], 0);
+            ::dup2(out_pipe[1], 1);
+            ::execv(argv[0], argv.data());
+            int err = errno;
+            (void)!::write(exec_pipe[1], &err, sizeof err);
+            ::_exit(127);
+        }
+
+        // ---- parent ----
+        close_fd(in_pipe[0]);
+        close_fd(out_pipe[1]);
+        close_fd(exec_pipe[1]);
+        in_ = in_pipe[1];
+        out_ = out_pipe[0];
+        disable_sigpipe(in_);
+
+        // The exec pipe closes on a successful exec; otherwise it carries errno.
+        int exec_errno = 0;
+        ssize_t got;
+        do { got = ::read(exec_pipe[0], &exec_errno, sizeof exec_errno); }
+        while (got < 0 && errno == EINTR);
+        close_fd(exec_pipe[0]);
+        if (got <= 0) return "";
+        stop(kCancelGrace);
+        return std::strerror(exec_errno);
+    }
+
+    bool write(const std::string& data) {
+        std::size_t off = 0;
+        while (off < data.size()) {
+            ssize_t n = ::write(in_, data.data() + off, data.size() - off);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return false;
+            off += static_cast<std::size_t>(n);
+        }
+        return true;
+    }
+
+    ReadStatus next_line(std::string& line, int timeout_ms) {
+        while (!lines_.take(line)) {
+            pollfd p{out_, POLLIN, 0};
+            int ready = ::poll(&p, 1, timeout_ms);
+            if (ready == 0) return ReadStatus::timeout;
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                return ReadStatus::eof;
+            }
+            char buf[65536];
+            ssize_t n = ::read(out_, buf, sizeof buf);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) return ReadStatus::eof;
+            lines_.add(buf, static_cast<std::size_t>(n));
+        }
+        return ReadStatus::line;
+    }
+
+    void stop(std::chrono::milliseconds grace) {
+        close_fd(in_);
+        close_fd(out_);
+        const auto deadline = std::chrono::steady_clock::now() + grace;
+        int status = 0;
+        while (true) {
+            ::pid_t r = ::waitpid(pid_, &status, WNOHANG);
+            if (r == pid_ || (r < 0 && errno != EINTR)) return;
+            if (std::chrono::steady_clock::now() > deadline) {
+                ::kill(pid_, SIGKILL);
+                while (::waitpid(pid_, &status, 0) < 0 && errno == EINTR) {}
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+private:
+    static void close_fd(int& fd) {
+        if (fd >= 0) ::close(fd);
+        fd = -1;
+    }
+    static void close_pipe(int (&p)[2]) { close_fd(p[0]); close_fd(p[1]); }
+    static bool open_pipe(int (&p)[2]) {
+        if (::pipe(p) != 0) return false;
+        ::fcntl(p[0], F_SETFD, FD_CLOEXEC);
+        ::fcntl(p[1], F_SETFD, FD_CLOEXEC);
+        return true;
+    }
+    // Writes to a worker that has already exited must fail with EPIPE. The default
+    // SIGPIPE action would kill the whole app instead.
+    static void disable_sigpipe(int fd) {
+#if defined(F_SETNOSIGPIPE)
+        ::fcntl(fd, F_SETNOSIGPIPE, 1);
+#else
+        (void)fd;
+        std::signal(SIGPIPE, SIG_IGN);
+#endif
+    }
+
+    ::pid_t pid_ = -1;
+    int in_ = -1, out_ = -1;
+    LineBuffer lines_;
+};
+
+#endif
 
 std::string serialize_start(const SeparationRequest& req) {
     std::ostringstream o;
@@ -148,63 +283,16 @@ SeparationResult run_separation(const SeparationRequest& req,
     SeparationResult result;
     result.status = SeparationStatus::launch_failed;
 
-    // ---- Spawn the worker with piped stdin/stdout + inherited stderr. --------
-    int in_pipe[2] = {-1, -1};   // host->child stdin
-    int out_pipe[2] = {-1, -1};  // child->host stdout
-    int exec_pipe[2] = {-1, -1}; // child->host errno when exec fails
-    if (!open_pipe(in_pipe) || !open_pipe(out_pipe) || !open_pipe(exec_pipe)) {
-        close_pipe(in_pipe); close_pipe(out_pipe); close_pipe(exec_pipe);
-        result.message = "The separation engine could not be started (no pipes available).";
+    WorkerProcess worker;
+    if (const std::string problem = worker.start(req); !problem.empty()) {
+        result.message = "The separation engine (mm-worker) could not be started: " + problem + ".";
         return result;
     }
-
-    ::pid_t pid = ::fork();
-    if (pid < 0) {
-        close_pipe(in_pipe); close_pipe(out_pipe); close_pipe(exec_pipe);
-        result.message = "The separation engine could not be started.";
-        return result;
-    }
-
-    if (pid == 0) {
-        // ---- child ---- async-signal-safe calls only.
-        ::dup2(in_pipe[0], 0);
-        ::dup2(out_pipe[1], 1);
-        ::execl(req.worker_path.c_str(), req.worker_path.c_str(),
-                "--protocol", "1",
-                "--work", req.work_dir.c_str(),
-                "--model-root", req.model_root.c_str(),
-                static_cast<char*>(nullptr));
-        int err = errno;
-        (void)!::write(exec_pipe[1], &err, sizeof err);
-        ::_exit(127);
-    }
-
-    // ---- parent ----
-    close_fd(in_pipe[0]);
-    close_fd(out_pipe[1]);
-    close_fd(exec_pipe[1]);
-    disable_sigpipe(in_pipe[1]);
-
-    // The exec pipe closes on a successful exec; otherwise it carries errno.
-    int exec_errno = 0;
-    ssize_t got;
-    do { got = ::read(exec_pipe[0], &exec_errno, sizeof exec_errno); }
-    while (got < 0 && errno == EINTR);
-    close_fd(exec_pipe[0]);
-    if (got > 0) {
-        close_pipe(in_pipe); close_pipe(out_pipe);
-        reap_child(pid, kCancelGrace);
-        result.message = "The separation engine (mm-worker) could not be started: "
-                       + std::string(std::strerror(exec_errno)) + ".";
-        return result;
-    }
-
-    FdLineReader reader(out_pipe[0]);
     result.status = SeparationStatus::running;
 
     // A failed write means the worker already exited; the read loop below sees
     // EOF and reports it.
-    write_all(in_pipe[1], serialize_start(req));
+    worker.write(serialize_start(req));
 
     const std::string cancel_line =
         "{\"v\":1,\"type\":\"cancel\",\"job\":\"" + req.job_id + "\"}\n";
@@ -213,16 +301,16 @@ SeparationResult run_separation(const SeparationRequest& req,
 
     while (result.status == SeparationStatus::running) {
         if (!sent_cancel && is_cancelled && is_cancelled()) {
-            write_all(in_pipe[1], cancel_line);
+            worker.write(cancel_line);
             sent_cancel = true;
             cancel_deadline = std::chrono::steady_clock::now() + kCancelGrace;
         }
         if (sent_cancel && std::chrono::steady_clock::now() > cancel_deadline) break;
 
         std::string line;
-        auto st = reader.next_line(line, kPollMs);
-        if (st == FdLineReader::Status::timeout) continue;
-        if (st == FdLineReader::Status::eof) break;
+        auto st = worker.next_line(line, kPollMs);
+        if (st == ReadStatus::timeout) continue;
+        if (st == ReadStatus::eof) break;
 
         WorkerEvent ev;
         try {
@@ -297,16 +385,13 @@ SeparationResult run_separation(const SeparationRequest& req,
     }
     if (result.status == SeparationStatus::cancelled) result.message = "Separation cancelled.";
 
-    // Closing stdin tells the worker to exit.
-    close_fd(in_pipe[1]);
-    close_fd(out_pipe[0]);
     auto grace = kCancelGrace;
     if (sent_cancel) {
         grace = std::chrono::duration_cast<std::chrono::milliseconds>(
             cancel_deadline - std::chrono::steady_clock::now());
         if (grace.count() < 0) grace = std::chrono::milliseconds(0);
     }
-    reap_child(pid, grace);
+    worker.stop(grace);
     return result;
 }
 

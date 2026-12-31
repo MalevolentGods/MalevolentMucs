@@ -5,6 +5,9 @@
 #include "Audio/decode.h"
 #include "Audio/resample.h"
 #include "Export/raw_export.h"
+#include "Platform/platform.h"
+#include "Tests/Support/env.h"
+#include "Tests/Support/script.h"
 
 #include <chrono>
 #include <cmath>
@@ -15,7 +18,6 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
-#include <unistd.h>
 
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
 
@@ -28,11 +30,7 @@ double seconds_since(std::chrono::steady_clock::time_point t) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
 
-std::string script(const fs::path& p, const std::string& body) {
-    { std::ofstream f(p); f << "#!/bin/sh\nwork=\"$4\"\nread start\n" << body; }
-    fs::permissions(p, fs::perms::owner_all);
-    return p.string();
-}
+using test::worker_script;
 
 // 16-bit stereo WAV: a 440 Hz tone with silence before and a click at `click`.
 void write_wav(const fs::path& p, unsigned rate, unsigned frames, unsigned click) {
@@ -99,22 +97,28 @@ Outcome separate(AppController& c, double cancel_after = -1) {
 } // namespace
 
 int main() {
-    const fs::path tmp = fs::temp_directory_path() / ("mm_local_workflow_" + std::to_string(::getpid()));
+    const fs::path tmp = fs::temp_directory_path() / ("mm_local_workflow_" + std::to_string(process_id()));
     fs::create_directories(tmp / "scratch");
     const char* model_env = std::getenv("MM_MODEL_ROOT");
     const std::string real_model = model_env ? model_env : "";
 
     // ---- Paths do not depend on the working directory -----------------------
-    ::unsetenv("MM_WORKER_PATH");
-    ::unsetenv("MM_MODEL_ROOT");
+    test::set_env("MM_WORKER_PATH", nullptr);
+    test::set_env("MM_MODEL_ROOT", nullptr);
     {
-        fs::path contents = tmp / "X.app" / "Contents";
-        auto p = resolve_app_paths(contents / "MacOS" / "X", tmp / "home");
-        CHECK(p.worker_path == (contents / "MacOS" / "mm-worker").string());
-        fs::create_directories(contents / "Resources/models/balanced");
-        std::ofstream(contents / "Resources/models/balanced/demucs.ggml") << "x";
-        p = resolve_app_paths(contents / "MacOS" / "X", tmp / "home");
-        CHECK(p.model_root == (contents / "Resources/models/balanced").string());
+#if defined(_WIN32)
+        const fs::path bin = tmp / "X", models = bin / "models/balanced";
+        const char* worker = "mm-worker.exe";
+#else
+        const fs::path bin = tmp / "X.app/Contents/MacOS", models = tmp / "X.app/Contents/Resources/models/balanced";
+        const char* worker = "mm-worker";
+#endif
+        auto p = resolve_app_paths(bin / "X", tmp / "home");
+        CHECK(p.worker_path == (bin / worker).string());
+        fs::create_directories(models);
+        std::ofstream(models / "demucs.ggml") << "x";
+        p = resolve_app_paths(bin / "X", tmp / "home");
+        CHECK(fs::path(p.model_root) == models);
         CHECK(fs::path(p.export_dir).is_absolute());
     }
 
@@ -138,23 +142,23 @@ int main() {
     auto r = separate(c);
     CHECK(!r.ok && r.message.find("could not be started") != std::string::npos);
 
-    use(script(tmp / "crash.sh", "echo '{\"v\":1,\"type\":\"accepted\",\"job\":\"app-1\"}'\nkill -SEGV $$\n"));
+    use(worker_script(tmp / "crash.sh", "echo '{\"v\":1,\"type\":\"accepted\",\"job\":\"app-1\"}'\nkill -SEGV $$\n"));
     r = separate(c);
     CHECK(!r.ok && r.message.find("stopped unexpectedly") != std::string::npos);
     CHECK(fs::is_empty(p.scratch_dir)); // staged audio is removed
     CHECK(c.last_outcome() == JobOutcome::failed && !c.has_stems());
 
     // ---- Cancel reaches a silent worker, and a stuck one is terminated -------
-    use(script(tmp / "polite.sh", "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"));
+    use(worker_script(tmp / "polite.sh", "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"));
     r = separate(c, 0.3);
     CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 1.0);
 
-    use(script(tmp / "stuck.sh", "exec sleep 30\n"));
+    use(worker_script(tmp / "stuck.sh", "exec sleep 30\n"));
     r = separate(c, 0.3);
     CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 6.5);
 
     // ---- 48 kHz: worker sees 44.1 kHz, stems return on the source timeline ---
-    use(script(tmp / "copy.sh",
+    use(worker_script(tmp / "copy.sh",
         "printf '%s' \"$start\" > \"$work/start.json\"\n"
         "cp \"$work/input.f32\" \"$work/seen.f32\"\n"
         "for s in vocals drums bass other; do cp \"$work/input.f32\" \"$work/$s.f32\"; done\n"

@@ -10,17 +10,14 @@
 #include "Import/youtube_provider.h"
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
+#include "Platform/platform.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cerrno>
-#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <thread>
-
-#include <unistd.h>
 
 namespace mm {
 namespace {
@@ -81,7 +78,7 @@ std::string open_staging(const std::filesystem::path& destination,
         return "The export destination does not exist: " + destination.string();
     if (!destination_safe(destination)) return "That destination cannot receive the export.";
 
-    auto dir = destination / (".mm-export-" + std::to_string(::getpid()) + "-" + std::to_string(seq));
+    auto dir = destination / (".mm-export-" + std::to_string(process_id()) + "-" + std::to_string(seq));
     if (!std::filesystem::create_directory(dir, ec))
         return "Could not write to the export destination: " + destination.string();
     staging.dir = dir;
@@ -165,7 +162,7 @@ void remove_stale_jobs(const std::filesystem::path& scratch) {
         const std::string name = e.path().filename().string();
         if (name.rfind("job-", 0) != 0 || !e.is_directory(ec) || e.is_symlink(ec)) continue;
         const long pid = std::strtol(name.c_str() + 4, nullptr, 10);
-        if (pid > 0 && ::kill(static_cast<::pid_t>(pid), 0) != 0 && errno == ESRCH) stale.push_back(e.path());
+        if (pid > 0 && !process_alive(pid)) stale.push_back(e.path());
     }
     for (auto& p : stale) std::filesystem::remove_all(p, ec);
 }
@@ -210,7 +207,7 @@ std::string AppController::ensure_balanced_available() {
         balanced_install_ = install::verify_ok(
             install::begin_verify(install::begin_download(
                 install::request(install::mark_available(Installation{}, "balanced-notices")),
-                std::string(paths_.scratch_dir / "balanced_staging"))),
+                (paths_.scratch_dir / "balanced_staging").string())),
             VerifiedFileSet{ "balanced-r1", { {kBalancedFile, "offline"} } });
     }
     return "";
@@ -285,7 +282,7 @@ void AppController::run_import(std::function<LocalImportResult()> import) {
 void AppController::start_youtube_import(const RightsConfirmation& rights, bool unlimited) {
     if (!rights.confirmed()) return; // nothing contacts YouTube without it
     // Named like a job folder, so that remove_stale_jobs() finds it after a crash.
-    const auto work = paths_.scratch_dir / ("job-" + std::to_string(::getpid()) + "-youtube-" + std::to_string(++youtube_seq_));
+    const auto work = paths_.scratch_dir / ("job-" + std::to_string(process_id()) + "-youtube-" + std::to_string(++youtube_seq_));
     run_import([this, id = rights.video_id(), unlimited, work] {
         struct Cleanup {
             const std::filesystem::path& dir;
@@ -425,7 +422,7 @@ void AppController::start_separation() {
 
     // Each job works in its own folder, so the previous result stays intact.
     auto out = std::make_shared<StemResult>();
-    out->dir = paths_.scratch_dir / ("job-" + std::to_string(::getpid()) + "-" + std::to_string(++job_seq_));
+    out->dir = paths_.scratch_dir / ("job-" + std::to_string(process_id()) + "-" + std::to_string(++job_seq_));
 
     Job job;
     job.recording = recording_;

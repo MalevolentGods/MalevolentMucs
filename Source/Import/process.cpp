@@ -2,8 +2,7 @@
 #include "Import/process.h"
 
 #if defined(_WIN32)
-#define NOMINMAX
-#include <windows.h>
+#include "Platform/win_launch.h"
 #else
 #include <cerrno>
 #include <csignal>
@@ -50,34 +49,6 @@ std::string path_utf8(const std::filesystem::path& p) {
 #if defined(_WIN32)
 namespace {
 
-struct Handle {
-    HANDLE h = nullptr;
-    ~Handle() { close(); }
-    void close() { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); h = nullptr; }
-};
-
-std::wstring widen(const std::string& s) {
-    if (s.empty()) return {};
-    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    std::wstring w(static_cast<std::size_t>(n), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
-    return w;
-}
-
-// Quoting rules of CommandLineToArgvW.
-std::wstring quoted(const std::wstring& arg) {
-    std::wstring out = L"\"";
-    std::size_t slashes = 0;
-    for (wchar_t c : arg) {
-        if (c == L'\\') { ++slashes; continue; }
-        out.append(c == L'"' ? 2 * slashes + 1 : slashes, L'\\');
-        slashes = 0;
-        out.push_back(c);
-    }
-    out.append(2 * slashes, L'\\');
-    return out + L"\"";
-}
-
 // This process's environment with the temporary folders replaced.
 std::wstring environment(const std::filesystem::path& temp) {
     std::wstring out;
@@ -99,34 +70,14 @@ std::wstring environment(const std::filesystem::path& temp) {
 ProcessResult run_process(const ProcessRequest& req) {
     ProcessResult result;
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
-    Handle out_read, out_write, null_in, job, process, thread;
+    win::Handle out_read, out_write, null_in;
+    win::Child child;
     if (!CreatePipe(&out_read.h, &out_write.h, &inherit, 0)) return result;
     SetHandleInformation(out_read.h, HANDLE_FLAG_INHERIT, 0);
-    null_in.h = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
-
-    // Closing the job ends the tool and everything it started.
-    job.h = CreateJobObjectW(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &limit, sizeof limit);
-
-    std::wstring command = quoted(req.program.wstring());
-    for (auto& a : req.args) command += L" " + quoted(widen(a));
-    std::wstring env = environment(req.temp_dir);
-    STARTUPINFOW si{};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = null_in.h;
-    si.hStdOutput = si.hStdError = out_write.h;
-    PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(req.program.wstring().c_str(), command.data(), nullptr, nullptr, TRUE,
-                        CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, env.data(),
-                        req.working_dir.wstring().c_str(), &si, &pi))
+    if (!win::open_null(null_in)) return result;
+    if (win::launch(req.program, req.args, null_in.h, out_write.h, out_write.h, child, req.working_dir,
+                    environment(req.temp_dir)) != 0)
         return result;
-    process.h = pi.hProcess;
-    thread.h = pi.hThread;
-    AssignProcessToJobObject(job.h, process.h);
-    ResumeThread(thread.h);
     out_write.close();
     result.started = true;
 
@@ -142,10 +93,10 @@ ProcessResult run_process(const ProcessRequest& req) {
             lines.add(buf, got);
         }
     }
-    if (result.cancelled) TerminateJobObject(job.h, 1);
-    WaitForSingleObject(process.h, INFINITE);
+    if (result.cancelled) TerminateJobObject(child.job.h, 1);
+    WaitForSingleObject(child.process.h, INFINITE);
     DWORD code = 1;
-    GetExitCodeProcess(process.h, &code);
+    GetExitCodeProcess(child.process.h, &code);
     result.exit_code = static_cast<int>(code);
     return result;
 }

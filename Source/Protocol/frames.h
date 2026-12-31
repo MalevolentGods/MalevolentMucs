@@ -18,37 +18,30 @@ using FrameRate  = std::uint64_t; // frames per second (Hz)
 // Distinct from audio-frame counts: a scratch/sample offset in bytes.
 using ByteOffset = std::uint64_t;
 
-// Overflow-safe signed wide arithmetic used for intermediate products before
-// narrowing back to unsigned counts. We deliberately use __int128 where
-// available so that N*T+R cannot overflow before the floor division.
-struct WideProduct {
-    __int128 value = 0;
-};
-
-inline WideProduct wide_mul(FrameCount a, FrameCount b) {
-    return WideProduct{static_cast<__int128>(a) * static_cast<__int128>(b)};
+// Products and sums that refuse to wrap. MSVC has no 128-bit integer, so the
+// formulas below are arranged to stay within 64 bits for all real recordings.
+inline FrameCount checked_mul(FrameCount a, FrameCount b, const char* what) {
+    if (b != 0 && a > std::numeric_limits<FrameCount>::max() / b) throw std::overflow_error(what);
+    return a * b;
 }
 
-inline FrameCount wide_to_u64(WideProduct p, const char* what) {
-    if (p.value < 0 || p.value > static_cast<__int128>(std::numeric_limits<FrameCount>::max()))
-        throw std::overflow_error(what);
-    return static_cast<FrameCount>(p.value);
+inline FrameCount checked_add(FrameCount a, FrameCount b, const char* what) {
+    if (a > std::numeric_limits<FrameCount>::max() - b) throw std::overflow_error(what);
+    return a + b;
 }
 
 // Required output frame count for input of N frames at source rate R being
 // rendered at target rate T, including leading silence:
 //     floor((2*N*T + R) / (2*R))
-// Half-frame ties round UP (the +R in the numerator). Uses checked wide math so
-// no intermediate can overflow (data-model.md: Time, storage).
+// Half-frame ties round UP (the +R in the numerator). With N = q*R + r this is
+// exactly q*T + floor((2*r*T + R) / (2*R)), where r*T is at most R*T.
 inline FrameCount output_length(FrameCount n, FrameRate source_rate, FrameRate target_rate) {
-    __int128 d = 2 * static_cast<__int128>(n) * static_cast<__int128>(target_rate);
-    __int128 e = d + static_cast<__int128>(source_rate);
-    __int128 f = 2 * static_cast<__int128>(source_rate);
-    auto q = e / f;
-    if (q < 0) throw std::underflow_error("output_length: negative result");
-    if (q > static_cast<__int128>(std::numeric_limits<FrameCount>::max()))
-        throw std::overflow_error("output_length: overflow");
-    return static_cast<FrameCount>(q);
+    if (source_rate == 0) return 0; // no recording
+    constexpr const char* what = "output_length: overflow";
+    const FrameCount whole = checked_mul(n / source_rate, target_rate, what);
+    const FrameCount twice = checked_mul(2, checked_mul(n % source_rate, target_rate, what), what);
+    const FrameCount part = checked_add(twice, source_rate, what) / checked_mul(2, source_rate, what);
+    return checked_add(whole, part, what);
 }
 
 // data-model.md Import: default duration cap is 120 minutes. For frames N at
@@ -56,7 +49,7 @@ inline FrameCount output_length(FrameCount n, FrameRate source_rate, FrameRate t
 // 2:00:01 blocked).
 inline bool exceeds_default_limit(FrameCount n, FrameRate rate) {
     // 7200 s = 120 min; N > 7200 * R.
-    return n > wide_to_u64(wide_mul(7200, rate), "duration cap overflow");
+    return n > checked_mul(7200, rate, "duration cap overflow");
 }
 
 // Half-open loop within the recording; a loop [b, e) is valid iff
