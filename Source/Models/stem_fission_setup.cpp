@@ -45,9 +45,10 @@ constexpr std::uint64_t kRuntimeDownload = 190 * kMB;
 constexpr std::uint64_t kRuntimeDisk = 1500 * kMB;       // with room for unpacking
 constexpr std::uint64_t kWindowsRuntimeDisk = 10 * kGB;
 
-// Memory that a separation uses, with room for the system.
+// Installed memory for a separation and the system. Measured on an Apple GPU:
+// Small peaks at 9 to 10 GB and Large at 13 GB.
 std::uint64_t memory_needed(const ModelEntry& m) {
-    return m.family == EngineFamily::stem_fission_large ? 16 * kGB : 8 * kGB;
+    return m.family == EngineFamily::stem_fission_large ? 24 * kGB : 16 * kGB;
 }
 
 std::string gb(std::uint64_t bytes) {
@@ -248,7 +249,7 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
         add(State::ok, "Visual C++", "Microsoft’s Visual C++ runtime. This PC has it.");
     }
 
-    std::string download = gb(p.download_bytes) + " from GitHub, PyPI and Hugging Face. No account needed.";
+    std::string download = gb(p.download_bytes) + (runtime ? " from Hugging Face. No account needed." : " from GitHub, PyPI and Hugging Face. No account needed.");
     if (windows && !runtime)
         download = gb(p.download_bytes) + " from GitHub, PyPI, pytorch.org and Hugging Face, plus a few GB with an NVIDIA card. No account needed.";
     add(State::ok, "Download", download);
@@ -261,8 +262,15 @@ SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const
     std::string mem = std::to_string(memory / kGB) + " GB or more.";
     if (h.memory_bytes) mem += " This " + computer + " has " + std::to_string(h.memory_bytes >> 30) + " GB.";
     const bool enough = h.memory_bytes == 0 || (h.memory_bytes >> 30) >= memory / kGB;
-    if (!enough) mem += " Splitting may fail.";
+    if (!enough) mem += " Splitting may be very slow or fail.";
     add(enough ? State::ok : State::warning, "Memory", mem);
+
+    // Measured with a 4-minute song on an M5 Ultra with 80 GPU cores: Small 9 s, Large 9 min.
+    const bool large = m.family == EngineFamily::stem_fission_large;
+    add(State::ok, "Speed",
+        windows ? "Fastest with an NVIDIA card. Much slower without one."
+        : large ? "About 10 minutes for a 4-minute song on an M5 Ultra. Much longer on smaller chips."
+                : "About 10 seconds for a 4-minute song on an M5 Ultra. Longer on smaller chips.");
 
     p.can_install = ok;
     return p;

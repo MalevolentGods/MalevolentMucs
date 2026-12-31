@@ -184,7 +184,8 @@ decision of 2026-12-31. The rest of the app never needs it.
   `%LOCALAPPDATA%\Malevolent Mucs\stem-fission` on Windows.
 - `Worker/stem_fission_worker.py` speaks the same protocol as `mm-worker`, so
   `run_separation` starts it through `worker_args`. Its `--self-test` compares the GPU
-  with the CPU and records in `device.txt` which one to use.
+  with the CPU and records in `device.txt` which one to use. GPUs run in 16-bit precision, and
+  a chunk that overflows is repeated in 32-bit.
 - `Source/App/ui/stem_fission_dialog.cpp` is the popup.
 - Tests: `Tests/Unit/stem_fission_setup_test.cpp` (stand-in downloads, no network) and
   `Tests/Worker/stem_fission_worker_test.py` (tiny random models; run it with a Python

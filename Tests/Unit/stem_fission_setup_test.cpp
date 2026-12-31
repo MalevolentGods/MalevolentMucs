@@ -90,6 +90,11 @@ int main() {
     CHECK(!p.can_install && row(p, "Disk space")->state == State::problem);
     p = setup.plan(large, mac(8)); // little memory is a warning, not a refusal
     CHECK(p.can_install && row(p, "Memory")->state == State::warning);
+    CHECK(row(setup.plan(small, mac(8)), "Memory")->state == State::warning);
+    CHECK(row(setup.plan(small, mac(16)), "Memory")->state == State::ok);
+    CHECK(row(setup.plan(large, mac(16)), "Memory")->state == State::warning);
+    CHECK(row(setup.plan(large, mac(24)), "Memory")->state == State::ok);
+    CHECK(row(setup.plan(small, mac()), "Speed")->text != row(setup.plan(large, mac()), "Speed")->text);
 
     p = setup.plan(small, {HostOs::windows, "11", true, 32ULL << 30, 500000000000ULL, true});
     CHECK(p.can_install && row(p, "System")->text.find("Windows") != std::string::npos);
@@ -171,6 +176,7 @@ int main() {
     // ---- the second model reuses the runtime ------------------------------------
     fs::remove(root / "calls");
     CHECK(setup.plan(large, mac()).download_bytes == large.total_bytes);
+    CHECK(row(setup.plan(large, mac()), "Download")->text.find("PyPI") == std::string::npos);
     // A partial download is continued, a damaged one is refused and then repaired.
     const auto dir = setup.model_dir(large);
     fs::create_directories(dir);

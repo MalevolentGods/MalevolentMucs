@@ -209,7 +209,7 @@ private:
         // ---- Stem Fission: the popup asks first, and a failed setup changes nothing
         click("Stem Fission Small. Meta. 2 or 4 parts. Uses Python.");
         step([this] {
-            EXPECT(has_text("Set up Stem Fission Small") && has_text("macOS 14 or newer") && has_text("Hugging Face"));
+            EXPECT(has_text("Set up Stem Fission Small") && has_text("macOS 14 or newer") && has_text("Hugging Face") && has_text("4-minute song"));
             EXPECT(!fs::exists(paths_.stem_fission_dir) && !ctrl_->setting_up());
             auto s = StemFissionSources::for_host(HostOs::macos);
             s.uv_url = "file:///missing/uv.tar.gz";

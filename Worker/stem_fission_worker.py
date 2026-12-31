@@ -49,6 +49,7 @@ def candidate_devices():
 
 
 def load(key, root, device):
+    import torch
     from stem_fission.models import MODELS
     from stem_fission.pipeline import StemSeparator
 
@@ -57,7 +58,11 @@ def load(key, root, device):
     for name in (spec.encoder_weights, *spec.separator_weights.values()):
         if not (root / name).is_file():  # from_pretrained would download it
             raise Failure("MODEL_INVALID", f"missing weights: {name}")
-    return StemSeparator.from_pretrained(variant, quality=quality, device=device, weights_dir=root)
+    # On an Apple GPU, half precision makes Large about three times as fast as
+    # float32, in half the memory. bfloat16, the package's choice for CUDA, is as fast
+    # there but too far from the CPU's result for the self-test.
+    dtype = {"cuda": torch.bfloat16, "mps": torch.float16}.get(device, torch.float32)
+    return StemSeparator.from_pretrained(variant, quality=quality, device=device, dtype=dtype, weights_dir=root)
 
 
 def is_out_of_memory(error):
@@ -136,6 +141,10 @@ def separate(request, work, root, cancelled, progress):
         nonlocal finished
         check()
         result = separate_chunk(chunk)
+        if not result.isfinite().all():  # too loud for half precision: go on in full
+            for module in (separator.encoder, *separator.separators.values()):
+                module.float()
+            result = separate_chunk(chunk)
         if result.device.type != "cpu":
             result = result.cpu().to(result.device)  # waits for the GPU, so progress is real
         finished += 1
