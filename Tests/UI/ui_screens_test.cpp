@@ -298,13 +298,14 @@ private:
         click("Stem Fission Small. Meta. 2 or 4 parts. Uses Python.");
         step([this] {
             #if defined(_WIN32)
-            const char* kSystem = "Windows 10 or 11";
+            const char *kSystem = "Windows 10 or 11", *kSpeed = "NVIDIA";
 #else
-            const char* kSystem = "macOS 14 or newer";
+            const char *kSystem = "macOS 14 or newer", *kSpeed = "4-minute song";
 #endif
-            EXPECT(has_text("Set up Stem Fission Small") && has_text(kSystem) && has_text("Hugging Face") && has_text("4-minute song"));
+            EXPECT(has_text("Set up Stem Fission Small") && has_text(kSystem) && has_text("Hugging Face") && has_text(kSpeed));
             EXPECT(!fs::exists(paths_.stem_fission_dir) && !ctrl_->setting_up());
             for (const char* behind : {"Run on: CPU", "Split into: 2 parts", "Choose file", "Separate into 4 parts"}) {
+                if (!ui::gpu_supported() && juce::String(behind).startsWith("Run on")) continue; // not shown
                 auto* b = find<juce::Button>(content(), [&](juce::Button& x) { return x.getButtonText() == behind || x.getTitle() == behind; });
                 EXPECT(b && !b->isEnabled()); // nothing behind the popup can be used
             }

@@ -168,6 +168,8 @@ public:
     // Where the chosen model will run: the CPU too when setup found that this
     // computer's GPU cannot run it.
     ComputeDevice job_device() const;
+    // How many windows of a recording Balanced splits at the same time on the CPU.
+    static int windows_at_once(std::uint64_t memory_bytes, unsigned cores);
 
     // ---- separation ----------------------------------------------------------
     void start_separation();

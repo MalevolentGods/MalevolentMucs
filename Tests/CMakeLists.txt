@@ -98,6 +98,8 @@ mm_uses_scripts(mm_youtube)
 # --- Live: real GitHub and YouTube. Run by hand, never by ctest --------------
 add_executable(mm_youtube_live ${PROJECT_SOURCE_DIR}/Tools/youtube_live.cpp)
 target_link_libraries(mm_youtube_live PRIVATE mm_app_core Threads::Threads)
+add_executable(mm_stem_fission_live ${PROJECT_SOURCE_DIR}/Tools/stem_fission_live.cpp)
+target_link_libraries(mm_stem_fission_live PRIVATE mm_core Threads::Threads)
 
 # --- Unit: local import intake (US1, T026) -------------------------------------
 mm_register_test(local_picker offline

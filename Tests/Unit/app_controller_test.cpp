@@ -19,6 +19,14 @@ using namespace mm;
 namespace fs = std::filesystem;
 
 int main() {
+    // ---- windows split at once: memory, then cores, then eight --------------
+    constexpr std::uint64_t GiB = 1ull << 30;
+    CHECK(AppController::windows_at_once(8 * GiB, 16) == 2);
+    CHECK(AppController::windows_at_once(16 * GiB, 4) == 2);
+    CHECK(AppController::windows_at_once(64 * GiB, 16) == 8);
+    CHECK(AppController::windows_at_once(256 * GiB, 64) == 8);
+    CHECK(AppController::windows_at_once(0, 0) == 1);
+
     // ---- catalog + setup model ---------------------------------------------
     AppController c;
     c.setup_catalog();

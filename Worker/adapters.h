@@ -23,7 +23,7 @@ struct EngineRequest {
     std::uint64_t frames = 0;
     std::uint64_t rate = 0;
     int mode = 4;                 // must be an advertised mode
-    int threads = 1;
+    int threads = 1; // on the CPU, Balanced splits this many windows at the same time
     std::uint64_t shift_frames = 0;
     std::string output_dir;       // private working directory for outputs
     std::string model_root;       // read-only verified model root

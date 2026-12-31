@@ -496,6 +496,13 @@ std::shared_ptr<const StemResult> AppController::result() const {
     return result_;
 }
 
+int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores) {
+    // Each window takes about 2 GB on the processor, so half of the memory stays
+    // free. Beyond half of the logical cores, or eight, it gets no faster.
+    const auto by_memory = static_cast<int>(memory_bytes >> 32);
+    return std::clamp(std::min(by_memory, static_cast<int>(cores / 2)), 1, 8);
+}
+
 ComputeDevice AppController::job_device() const {
     const ModelEntry* e = review_.model_key == kBalancedKey ? nullptr : catalog_.find_id(review_.model_key);
     if (!e) return device_;
@@ -531,7 +538,7 @@ void AppController::start_separation() {
     req.model_key = review_.model_key;
     req.revision = "balanced-r1";
     req.mode = 4; // the engine always makes four; two parts are combined here
-    req.threads = 1;
+    req.threads = windows_at_once(detect_host(paths_.scratch_dir).memory_bytes, std::thread::hardware_concurrency());
     req.shift_frames = 0;
     req.device = job_device();
     if (req.model_key != kBalancedKey) {

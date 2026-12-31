@@ -98,6 +98,10 @@ public:
         // from TrackStatistics::frames(). Used to prepend a per-track shift
         // lead while still finalizing the full padded length in order.
         std::uint64_t total = 0;
+        // Windows to run at the same time, each in its own thread. window_fn must
+        // allow that. The result does not depend on it: windows are always added
+        // up in order.
+        int parallel = 1;
     };
 
     using WindowFn = std::function<void(

@@ -27,7 +27,8 @@ fixture and the optional cancellation request.
 Require exactly frames × 8 bytes, finite samples, a matching verified installed
 model key and sample rate, a compatible mode from the model's advertised modes
 (current engines advertise 2 or 4), a positive bounded thread budget and an
-engine-specific shift. For HTDemucs use 44100 Hz and 0–22050 shift
+engine-specific shift. On the CPU, HTDemucs splits `threads` windows at the same time,
+about 2 GB each, with the same result for every value. For HTDemucs use 44100 Hz and 0–22050 shift
 frames. The example revisions illustrate protocol semantics.
 Resolve only catalog-approved keys. The worker never accepts a URL or export path.
 

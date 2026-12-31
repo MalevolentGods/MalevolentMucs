@@ -20,6 +20,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -211,14 +212,17 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     sp.nb_sources = 4;
     sp.transition_power = demucscpp::TRANSITION_POWER;
     sp.total = lead + req.frames; // includes the shift pad
+    sp.parallel = std::max(1, req.threads);
 
-    // Reusable CPU buffers for the per-window inference, made on first use.
+    // Reusable CPU buffers for the per-window inference, one set per window that
+    // runs at the same time, made on first use.
     struct CpuBuffers {
         explicit CpuBuffers(int segment) : seg(2, segment, 4), stft(seg.padded_segment_samples) {}
         demucscpp::demucs_segment_buffers seg;
         demucscpp::stft_buffers stft;
     };
-    std::unique_ptr<CpuBuffers> cpu;
+    std::mutex mutex; // guards idle_buffers, windows_done and the progress callback
+    std::vector<std::unique_ptr<CpuBuffers>> idle_buffers;
 
     // The GPU runs whole windows. A window it cannot finish, and all later ones,
     // run on the CPU, so a GPU problem costs time and never the job.
@@ -242,7 +246,13 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     // of a multi-second window.
     struct InferenceCancelled {};
     std::uint64_t windows_done = 0;
-    auto report = [&]() {
+    auto check_cancelled = [&]() {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (progress && !progress("", 0, 0)) throw InferenceCancelled{};
+    };
+    auto report = [&](int finished) {
+        std::lock_guard<std::mutex> lock(mutex);
+        windows_done += finished;
         const std::uint64_t pos = windows_done * sp.stride;
         const std::uint64_t done = pos > lead ? std::min(pos - lead, req.frames) : 0;
         if (progress && !progress("separate", done, req.frames)) throw InferenceCancelled{};
@@ -267,8 +277,7 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
                     for (int ch = 0; ch < 2; ++ch)
                         for (int k = 0; k < chunk_len; ++k)
                             outp[s][2 * k + ch] = gpu_out[(2 * s + ch) * seg + left_padding + k];
-                ++windows_done;
-                report();
+                report(1);
                 return;
             }
             std::cerr << redact(gpu_problem + "; continuing on the CPU") << "\n";
@@ -276,6 +285,14 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
             used = ComputeDevice::cpu;
         }
 #endif
+        std::unique_ptr<CpuBuffers> cpu;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!idle_buffers.empty()) {
+                cpu = std::move(idle_buffers.back());
+                idle_buffers.pop_back();
+            }
+        }
         if (!cpu) cpu = std::make_unique<CpuBuffers>(seg);
         auto& buffers = cpu->seg;
         Eigen::MatrixXf chunk(2, chunk_len);
@@ -286,10 +303,7 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
         // model_inference expects buffers.mix (2xsegment) and produces
         // buffers.targets_out (4,2,segment) with the center trim applied.
         demucscpp::model_inference(model, buffers, cpu->stft,
-                                   [&](float, const std::string&) {
-                                       if (progress && !progress("", 0, 0))
-                                           throw InferenceCancelled{};
-                                   },
+                                   [&](float, const std::string&) { check_cancelled(); },
                                    0.0f, 1.0f);
         for (int s = 0; s < 4; ++s)
             for (int k = 0; k < chunk_len; ++k) {
@@ -297,15 +311,18 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
                 outp[s][2*k]   = buffers.targets_out(s, 0, cidx);
                 outp[s][2*k+1] = buffers.targets_out(s, 1, cidx);
             }
-        ++windows_done;
-        report();
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            idle_buffers.push_back(std::move(cpu));
+        }
+        report(1);
     };
 
     bool cancelled = false;
     StreamingOverlapAdd spa;
     bool ok = false;
     try {
-        report();
+        report(0);
         ok = spa.run(
             sp, stats,
             [&](float* buf, std::size_t cap) { return input.next_window(buf, cap); },

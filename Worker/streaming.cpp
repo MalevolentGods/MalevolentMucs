@@ -2,6 +2,9 @@
 #include "Worker/streaming.h"
 
 #include <algorithm>
+#include <exception>
+#include <functional>
+#include <future>
 #include <cstdio>
 #include <numeric>
 #include <stdexcept>
@@ -105,56 +108,87 @@ bool StreamingOverlapAdd::run(
     RingAcc ring(p.segment, p.nb_sources);
     const auto weight = make_weight(p);
 
-    std::vector<float> window_buf(2 * static_cast<std::size_t>(p.segment));
-    std::vector<std::vector<float>> out(static_cast<std::size_t>(p.nb_sources));
+    struct Window {
+        std::vector<float> in;               // normalized, interleaved
+        std::vector<std::vector<float>> out; // [source][2*samples]
+        std::size_t len = 0;
+        bool cancelled = false;
+        std::exception_ptr error;
+    };
+    std::vector<Window> batch(static_cast<std::size_t>(std::max(1, p.parallel)));
+    for (auto& w : batch) w.out.resize(static_cast<std::size_t>(p.nb_sources));
+
+    auto infer = [&](Window& w) {
+        try {
+            window_fn(w.in.data(), w.len, w.out, w.cancelled);
+        } catch (...) {
+            w.error = std::current_exception();
+        }
+    };
 
     std::uint64_t offset = 0;
     std::uint64_t n_finalized = 0;
+    bool more = true;
 
-    while (true) {
+    while (more) {
         if (cancelled) return false;
 
-        std::size_t len = next_window(window_buf.data(), p.segment);
-        if (len == 0) break;
-
-        // Normalize this window by the pass-1 global mean/std (affine transform).
-        for (std::size_t i = 0; i < 2 * len; ++i)
-            window_buf[i] = (window_buf[i] - mean) / sd;
-
-        for (auto& s : out) s.assign(2 * len, 0.0f);
-        window_fn(window_buf.data(), len, out, cancelled);
-        if (cancelled) return false;
-
-        // Accumulate weighted output into frames [offset, offset+len). The
-        // window weight w[k] scales every (source,channel) of that sample, and
-        // the per-frame weight sum is tracked exactly once per sample per window.
-        for (std::size_t k = 0; k < len; ++k) {
-            std::uint64_t abs = offset + k;
-            float w = weight[k % len];
-            ring.add_weight_sum(abs, w);
-            for (int s = 0; s < p.nb_sources; ++s)
-                for (int ch = 0; ch < 2; ++ch)
-                    ring.add_value(abs, s, ch, w * out[s][2 * k + ch]);
+        std::size_t count = 0;
+        while (count < batch.size()) {
+            if (offset + count * p.stride >= total) { more = false; break; }
+            Window& w = batch[count];
+            w.in.resize(2 * static_cast<std::size_t>(p.segment));
+            w.len = next_window(w.in.data(), p.segment);
+            if (w.len == 0) { more = false; break; }
+            // Normalize this window by the pass-1 global mean/std (affine transform).
+            for (std::size_t i = 0; i < 2 * w.len; ++i)
+                w.in[i] = (w.in[i] - mean) / sd;
+            for (auto& s : w.out) s.assign(2 * w.len, 0.0f);
+            ++count;
         }
 
-        // Frames [offset, offset+stride) are finalized by this window; their last
-        // covering window is the one at `floor(p/stride)*stride == offset`.
-        std::uint64_t begin = offset;
-        std::uint64_t end = std::min(offset + p.stride, total);
-        for (std::uint64_t pf = begin; pf < end; ++pf) {
-            float ws = ring.weight_sum(pf);
-            if (ws > 0.0f) {
-                for (int s = 0; s < p.nb_sources; ++s) {
-                    float l = ring.get(pf, s, 0) / ws;
-                    float r = ring.get(pf, s, 1) / ws;
-                    write_finalized(s, l, r, pf);
-                }
+        std::vector<std::future<void>> others;
+        for (std::size_t i = 1; i < count; ++i)
+            others.push_back(std::async(std::launch::async, infer, std::ref(batch[i])));
+        if (count > 0) infer(batch[0]);
+        for (auto& f : others) f.get();
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t len = batch[i].len;
+            const auto& out = batch[i].out;
+            if (batch[i].error) std::rethrow_exception(batch[i].error);
+            if (batch[i].cancelled) { cancelled = true; return false; }
+
+            // Accumulate weighted output into frames [offset, offset+len). The
+            // window weight w[k] scales every (source,channel) of that sample, and
+            // the per-frame weight sum is tracked exactly once per sample per window.
+            for (std::size_t k = 0; k < len; ++k) {
+                std::uint64_t abs = offset + k;
+                float w = weight[k % len];
+                ring.add_weight_sum(abs, w);
+                for (int s = 0; s < p.nb_sources; ++s)
+                    for (int ch = 0; ch < 2; ++ch)
+                        ring.add_value(abs, s, ch, w * out[s][2 * k + ch]);
             }
-            ++n_finalized;
-        }
 
-        offset += p.stride;
-        if (offset >= total) break;
+            // Frames [offset, offset+stride) are finalized by this window; their last
+            // covering window is the one at `floor(p/stride)*stride == offset`.
+            std::uint64_t begin = offset;
+            std::uint64_t end = std::min(offset + p.stride, total);
+            for (std::uint64_t pf = begin; pf < end; ++pf) {
+                float ws = ring.weight_sum(pf);
+                if (ws > 0.0f) {
+                    for (int s = 0; s < p.nb_sources; ++s) {
+                        float l = ring.get(pf, s, 0) / ws;
+                        float r = ring.get(pf, s, 1) / ws;
+                        write_finalized(s, l, r, pf);
+                    }
+                }
+                ++n_finalized;
+            }
+
+            offset += p.stride;
+        }
     }
 
     // Tail: EOF (or offset>=total) — flush any pending frames in order.

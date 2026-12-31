@@ -39,12 +39,13 @@ another system and run them on Windows, as was done for the first build.
 - Programs carry `cmake/windows/mucs.manifest`, which makes UTF-8 their code page.
   `std::string` paths therefore hold UTF-8, as on macOS.
 - The YouTube tools are downloaded with WinHTTP instead of libcurl.
-- Separation runs on the CPU. On a Ryzen 7 7800X3D one 7.8 s window takes about
-  17 s, so a recording takes about three times its length.
-
+- Balanced runs on the CPU, several windows of the recording at the same time: half
+  the logical cores, one window per 4 GB of memory, at most eight. On a Ryzen 7
+  7800X3D that takes 0.63 times the recording's length and 14 GB; one window at a
+  time takes 3 times its length and 2.3 GB. The result is the same, bit for bit.
 - Stem Fission uses an NVIDIA card when the check during setup finds one that works,
-  and the CPU otherwise. The app shows no GPU choice on Windows. Its setup is tested
-  there with stand-ins only; the real downloads and a real split are still to be tried.
+  and the CPU otherwise. The app shows no GPU choice on Windows. The real
+  setup took under two minutes. Without an NVIDIA card, Small needed 64 s for a 9 s clip.
 
 ## Testing over SSH
 

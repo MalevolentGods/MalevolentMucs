@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
                 static_cast<unsigned long long>(*result->sample_rate), result->channels);
     if (argc < 5) return 0;
 
+    c.setup_catalog(); // also picks the model
     c.accept_import(std::move(*result), false);
     c.start_separation();
     while (c.separating()) std::this_thread::sleep_for(std::chrono::milliseconds(200));

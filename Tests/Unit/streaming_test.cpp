@@ -142,6 +142,36 @@ int main() {
         }
     CHECK(mismatches == 0);
 
+    // ---- Several windows at once give exactly the same result -------------
+    for (int parallel : {2, 3, 64}) {
+        auto pp = p;
+        pp.parallel = parallel;
+        wpos = 0;
+        std::vector<float> again(got.size(), -12345.0f);
+        CHECK(StreamingOverlapAdd().run(
+            pp, st, nw, pass_through_fn,
+            [&](int s, float l, float r, std::uint64_t frame) {
+                again[s * (N * 2) + frame * 2] = l * sd + mean;
+                again[s * (N * 2) + frame * 2 + 1] = r * sd + mean;
+            },
+            cancelled));
+        CHECK(again == got);
+    }
+    // A window that throws stops the run with that error, after the others ended.
+    {
+        auto pp = p;
+        pp.parallel = 3;
+        wpos = 0;
+        bool thrown = false;
+        try {
+            StreamingOverlapAdd().run(
+                pp, st, nw,
+                [](const float*, std::size_t, std::vector<std::vector<float>>&, bool&) { throw 7; },
+                [](int, float, float, std::uint64_t) {}, cancelled);
+        } catch (int e) { thrown = e == 7; }
+        CHECK(thrown);
+    }
+
     // ---- Edge case: exact-silence track (bypass) ---------------------------
     // A fully silent track must produce zero mean/std, and the streaming result
     // should be silent (we still run the window; a real adapter would bypass).
