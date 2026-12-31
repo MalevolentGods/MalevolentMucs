@@ -22,7 +22,7 @@ MainContent::MainContent(AppController& ctrl) : ctrl_(ctrl) {
     addAndMakeVisible(destEditor_);
     addAndMakeVisible(auditionHint_);
 
-    importButton_.setButtonText("Choose a local file\u2026");
+    importButton_.setButtonText("Choose a local file...");
     importButton_.onClick = [this] {
         juce::FileChooser fc("Import audio or video",
                              juce::File::getSpecialLocation(juce::File::userHomeDirectory),
@@ -34,7 +34,11 @@ MainContent::MainContent(AppController& ctrl) : ctrl_(ctrl) {
                       juce::dontSendNotification);
 
     cancelButton_.setButtonText("Cancel");
-    cancelButton_.onClick = [this] { ctrl_.cancel(); };
+    cancelButton_.onClick = [this] {
+        ctrl_.cancel();
+        cancelButton_.setEnabled(false);
+        stage_.setText("Cancelling...", juce::dontSendNotification);
+    };
 
     exportStemsButton_.setButtonText("Export Stems");
     exportStemsButton_.onClick = [this] {
@@ -49,7 +53,10 @@ MainContent::MainContent(AppController& ctrl) : ctrl_(ctrl) {
                            juce::dontSendNotification);
     };
 
-    reviewView_.on_start([this] { beginSeparation(); });
+    reviewView_.on_start([this] {
+        ctrl_.set_destination(reviewView_.destination_text());
+        beginSeparation();
+    });
 
     setupView_.set_model(ctrl_.setup_model());
     setupView_.on_install([this](const std::string&) {
@@ -64,24 +71,29 @@ MainContent::MainContent(AppController& ctrl) : ctrl_(ctrl) {
     depthCombo_.addItem("16-bit int", 1);
     depthCombo_.addItem("24-bit int", 2);
     depthCombo_.addItem("32-bit float", 3);
+    formatCombo_.setSelectedId(1, juce::dontSendNotification);
+    depthCombo_.setSelectedId(2, juce::dontSendNotification);
     refreshSettingsControls();
     formatCombo_.onChange = [this] { refreshSettingsControls(); };
     depthCombo_.onChange  = [this] { refreshSettingsControls(); };
 
-    // Async callbacks: bounce onto the message thread.
-    ctrl_.on_progress = [this](const AppProgress& p) {
-        juce::MessageManager::callAsync([this, p] {
-            if (screen_ == AppScreen::separating)
-                stage_.setText("Stage: " + juce::String(p.stage) + "   " +
-                               juce::String((int)p.done) + " / " + juce::String((int)p.total),
+    // Async callbacks: bounce onto the message thread. The window may be closed
+    // before a queued callback runs, so hold it weakly.
+    juce::Component::SafePointer<MainContent> self(this);
+    ctrl_.on_progress = [self](const AppProgress& p) {
+        juce::MessageManager::callAsync([self, p] {
+            if (self && self->screen_ == AppScreen::separating && self->cancelButton_.isEnabled())
+                self->stage_.setText("Stage: " + juce::String(p.stage) + "   " +
+                               juce::String(p.total ? (int)(100 * p.done / p.total) : 0) + "%",
                                juce::dontSendNotification);
         });
     };
-    ctrl_.on_terminated = [this](bool ok, const std::string& msg) {
-        juce::MessageManager::callAsync([this, ok, msg] {
-            screen_ = ok ? AppScreen::result : AppScreen::review;
-            status_.setText(msg, juce::dontSendNotification);
-            refreshForScreen();
+    ctrl_.on_terminated = [self](bool ok, const std::string& msg) {
+        juce::MessageManager::callAsync([self, ok, msg] {
+            if (!self) return;
+            self->screen_ = ok ? AppScreen::result : AppScreen::review;
+            self->status_.setText(msg, juce::dontSendNotification);
+            self->refreshForScreen();
         });
     };
 
@@ -107,13 +119,17 @@ void MainContent::handleImport(const juce::String& path) {
         status_.setText(err, juce::dontSendNotification);
         return;
     }
+    status_.setText("", juce::dontSendNotification);
     reviewView_.set_model(ctrl_.review());
     screen_ = AppScreen::review;
     refreshForScreen();
 }
 
 void MainContent::beginSeparation() {
-    status_.setText("Starting separation\u2026", juce::dontSendNotification);
+    status_.setText("Starting separation...", juce::dontSendNotification);
+    stage_.setText("Preparing...", juce::dontSendNotification);
+    cancelButton_.setEnabled(true);
+    resultMsg_.setText("", juce::dontSendNotification);
     screen_ = AppScreen::separating;
     refreshForScreen();
     ctrl_.start_separation();
@@ -175,6 +191,7 @@ void MainContent::refreshForScreen() {
 
 void MainContent::resizeForScreen() {
     auto b = getLocalBounds();
+    status_.setBounds(b.removeFromBottom(44).reduced(12, 0));
     auto r = b.reduced(12);
     auto row = [&](int h) { auto rr = juce::Rectangle<int>(r.getX(), r.getY(), r.getWidth(), h);
                             r.removeFromTop(h + 6); return rr; };

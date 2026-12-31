@@ -12,6 +12,7 @@
 #ifndef MM_APP_APP_CONTROLLER_H
 #define MM_APP_APP_CONTROLLER_H
 
+#include "App/app_paths.h"
 #include "Audio/audition_mix.h"
 #include "Audio/mix_table.h"
 #include "Export/export_util.h"
@@ -35,17 +36,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace mm {
-
-// Resolved runtime paths for the offline workflow.
-struct AppPaths {
-    std::string worker_path;   // absolute path to mm-worker executable
-    std::string model_root;    // verified model root (contains demucs.ggml etc.)
-    std::filesystem::path cache_dir;    // host-owned decoded timeline cache
-    std::filesystem::path scratch_dir;  // private working dir for one job
-};
 
 // One UI-visible progress sample.
 struct AppProgress {
@@ -56,6 +50,8 @@ struct AppProgress {
 
 class AppController {
 public:
+    ~AppController(); // cancels and joins a running separation
+
     // ---- setup -------------------------------------------------------------
     // Build the immutable app catalog (Balanced default + Stem Fission on
     // demand) and derive the first-run / Models screen via availability core.
@@ -73,6 +69,7 @@ public:
     std::string import_local(const std::string& path, bool unlimited);
     bool has_recording() const { return review_.decoded_frames > 0; }
     const ReviewModel& review() const { return review_; }
+    void set_destination(const std::string& d) { review_.destination = d; }
 
     // ---- separation ----------------------------------------------------------
     void start_separation();
@@ -110,6 +107,11 @@ public:
     std::string last_published() const { return last_published_; }
 
 private:
+    // Convert to the model rate, run the worker, convert the stems back.
+    SeparationResult separate_recording(SeparationRequest req);
+    // Settings with the source rate of the current recording.
+    ExportSettings export_settings() const;
+
     // Resolve the Balanced "Ready"/"Install" row from catalog + installation.
     AvailabilityView balanced_availability() const;
 
@@ -125,6 +127,7 @@ private:
 
     std::atomic<bool> separating_{false};
     std::atomic<bool> cancel_{false};
+    std::thread separation_thread_;
     std::optional<StemSet> stems_;
     std::vector<std::string> stem_labels_;
 

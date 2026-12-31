@@ -149,6 +149,25 @@ if(MM_ENABLE_GUI)
   add_test(NAME mm_app_controller COMMAND mm_app_controller)
   set_tests_properties(mm_app_controller PROPERTIES LABELS "gui")
 
+  # --- Integration: local workflow against scripted workers ---------------------
+  add_executable(mm_local_workflow
+    ${CMAKE_CURRENT_SOURCE_DIR}/Integration/local_workflow_test.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_controller.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/App/app_paths.cpp)
+  target_include_directories(mm_local_workflow PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source)
+  target_include_directories(mm_local_workflow SYSTEM PRIVATE
+    ${PROJECT_SOURCE_DIR}/cmake/deps/juce)
+  target_compile_definitions(mm_local_workflow PRIVATE
+    MM_WORKER_PATH="${CMAKE_BINARY_DIR}/mm-worker")
+  target_link_libraries(mm_local_workflow PRIVATE
+    mm_core mm_protocol Threads::Threads
+    juce::juce_gui_basics juce::juce_core juce::juce_graphics
+    juce::juce_events juce::juce_data_structures)
+  add_dependencies(mm_local_workflow mm-worker)
+  add_test(NAME mm_local_workflow COMMAND mm_local_workflow)
+  set_tests_properties(mm_local_workflow PROPERTIES LABELS "gui")
+
   # --- Integration: end-to-end UI workflow (import->separate->export) ---------
   # Exercises the exact AppController path the GUI wires. Gated: requires the
   # real worker + model (MM_MODEL_ROOT / MM_WORKER_PATH). Runs under the

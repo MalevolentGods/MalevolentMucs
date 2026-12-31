@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -67,13 +68,17 @@ int main(int argc, char** argv) {
 
     // Cancellation flag is shared with the run thread.
     std::atomic<bool> cancel_requested{false};
-    JobId active_job;
     std::thread run_thread;
 
     // The run thread state so we can wait on it at terminal.
     bool running = false;
 
-    auto emit = [&](const std::string& serialized) { write_event(std::cout, serialized); };
+    // The control loop and the run thread both emit events.
+    std::mutex emit_mutex;
+    auto emit = [&](const std::string& serialized) {
+        std::lock_guard<std::mutex> lock(emit_mutex);
+        write_event(std::cout, serialized);
+    };
 
     // Terminate the background run thread cleanly (joins; never detaches).
     auto shutdown_thread = [&]() {
@@ -85,8 +90,7 @@ int main(int argc, char** argv) {
     reader.read(std::cin,
         [&](const std::string& line) {
             if (running && looks_like_cancel_request(line)) {
-                // Acknowledge immediately; worker.md requires UI ack within 1s.
-                emit(serialize_cancelled(CancelledEvent{kProtocolVersion, "cancelled", active_job}));
+                // The run thread emits the single terminal event once it stops.
                 cancel_requested.store(true);
                 return;
             }
@@ -120,7 +124,6 @@ int main(int argc, char** argv) {
                     return;
                 }
 
-                active_job = req.job;
                 cancel_requested.store(false);
                 emit(serialize_accepted(AcceptedEvent{kProtocolVersion, "accepted", req.job}));
 
@@ -143,6 +146,7 @@ int main(int argc, char** argv) {
                     bool ok = run_engine(ereq,
                         [&](const std::string& stage, std::uint64_t done, std::uint64_t total) {
                             if (cancel_requested.load()) return false;
+                            if (stage.empty()) return true; // cancellation check only
                             emit(serialize_progress(ProgressEvent{
                                 kProtocolVersion, "progress", job, stage, done, total}));
                             return true;

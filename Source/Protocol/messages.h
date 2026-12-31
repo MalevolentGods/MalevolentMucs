@@ -94,6 +94,7 @@ std::string serialize_accepted(const AcceptedEvent&);
 std::string serialize_progress(const ProgressEvent&);
 std::string serialize_complete(const CompleteEvent&);
 std::string serialize_cancelled(const CancelledEvent&);
+const char* failure_code_str(FailureCode c);
 std::string serialize_failed(const FailedEvent&);
 
 // --- Wire validation (transport + host): strict v1 parsing helpers. ----------

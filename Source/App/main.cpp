@@ -6,33 +6,19 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "App/app_controller.h"
+#include "App/app_paths.h"
 #include "App/main_content.h"
 
+#include <cstdlib>
 #include <filesystem>
 
 namespace {
 
-// Resolve runtime paths for the offline workflow. The worker binary and model
-// root may be provided by env var (MM_WORKER_PATH / MM_MODEL_ROOT) or defaulted
-// to a sibling build/ directory, mirroring the test-harness conventions.
-mm::AppPaths resolve_paths() {
-    mm::AppPaths p;
-    // Worker: env MM_WORKER_PATH, else a sibling `mm-worker` in the CWD tree.
-    if (const char* w = std::getenv("MM_WORKER_PATH"); w && *w) {
-        p.worker_path = w;
-    } else {
-        p.worker_path = "mm-worker"; // assume deployed beside the app on PATH
-    }
-    if (const char* m = std::getenv("MM_MODEL_ROOT"); m && *m) {
-        p.model_root = m;
-    } else {
-        // Default: <cwd>/models/balanced
-        p.model_root = (std::filesystem::current_path() / "models" / "balanced").string();
-    }
+mm::AppPaths prepare_paths() {
     const char* home = std::getenv("HOME");
-    std::filesystem::path base = home ? std::filesystem::path(home) : std::filesystem::temp_directory_path();
-    p.cache_dir = base / ".mm" / "cache";
-    p.scratch_dir = base / ".mm" / "scratch";
+    auto p = mm::resolve_app_paths(mm::current_executable(),
+                                   home ? std::filesystem::path(home)
+                                        : std::filesystem::temp_directory_path());
     std::error_code ec;
     std::filesystem::create_directories(p.cache_dir, ec);
     std::filesystem::create_directories(p.scratch_dir, ec);
@@ -59,7 +45,7 @@ public:
             : DocumentWindow(name, juce::Colours::darkgrey,
                              DocumentWindow::allButtons) {
             setUsingNativeTitleBar(true);
-            controller.set_paths(resolve_paths());
+            controller.set_paths(prepare_paths());
             controller.setup_catalog();
             content.reset(new mm::MainContent(controller));
             setContentOwned(content.get(), true);

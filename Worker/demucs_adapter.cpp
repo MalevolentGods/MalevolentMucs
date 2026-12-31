@@ -9,7 +9,9 @@
 
 #include "Worker/streaming.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -132,6 +134,12 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     reason = FailureCode::model_invalid;
     return false;
 #else
+    // HTDemucs only understands 44.1 kHz; the host converts (contracts/worker.md).
+    if (req.rate != static_cast<std::uint64_t>(demucscpp::SUPPORTED_SAMPLE_RATE)) {
+        reason = FailureCode::input_invalid;
+        return false;
+    }
+
     std::filesystem::path model_root(req.model_root);
     auto model_file = model_root / "demucs.ggml";
     if (!std::filesystem::exists(model_file)) { reason = FailureCode::model_invalid; return false; }
@@ -209,10 +217,18 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
     struct demucscpp::demucs_segment_buffers buffers(2, (int)sp.segment, 4);
     struct demucscpp::stft_buffers stft_buf(buffers.padded_segment_samples);
 
-    std::uint64_t done = 0;
+    // Thrown from the inference callback so a cancel does not wait for the rest
+    // of a multi-second window.
+    struct InferenceCancelled {};
+    std::uint64_t windows_done = 0;
+    auto report = [&]() {
+        const std::uint64_t pos = windows_done * sp.stride;
+        const std::uint64_t done = pos > lead ? std::min(pos - lead, req.frames) : 0;
+        if (progress && !progress("separate", done, req.frames)) throw InferenceCancelled{};
+    };
     auto window_fn = [&](const float* normalized, std::size_t len,
                          std::vector<std::vector<float>>& outp, bool& cancelled) {
-        (void)cancelled; (void)done;
+        (void)cancelled;
         // The streaming core yields normalized interleaved [L R] frames. Build
         // a 2xlen chunk and symmetrically zero-pad to the segment length, run
         // demucs model_inference, undo the center trim, write into outp.
@@ -228,21 +244,33 @@ bool run_balanced(const EngineRequest& req, const ProgressCb& progress,
         // model_inference expects buffers.mix (2xsegment) and produces
         // buffers.targets_out (4,2,segment) with the center trim applied.
         demucscpp::model_inference(model, buffers, stft_buf,
-                                   [](float, const std::string&){}, 0.0f, 1.0f);
+                                   [&](float, const std::string&) {
+                                       if (progress && !progress("", 0, 0))
+                                           throw InferenceCancelled{};
+                                   },
+                                   0.0f, 1.0f);
         for (int s = 0; s < 4; ++s)
             for (int k = 0; k < chunk_len; ++k) {
                 int cidx = k + left_padding; // undo center trim
                 outp[s][2*k]   = buffers.targets_out(s, 0, cidx);
                 outp[s][2*k+1] = buffers.targets_out(s, 1, cidx);
             }
+        ++windows_done;
+        report();
     };
 
     bool cancelled = false;
     StreamingOverlapAdd spa;
-    bool ok = spa.run(
-        sp, stats,
-        [&](float* buf, std::size_t cap) { return input.next_window(buf, cap); },
-        window_fn, write_finalized, cancelled);
+    bool ok = false;
+    try {
+        report();
+        ok = spa.run(
+            sp, stats,
+            [&](float* buf, std::size_t cap) { return input.next_window(buf, cap); },
+            window_fn, write_finalized, cancelled);
+    } catch (const InferenceCancelled&) {
+        cancelled = true;
+    }
     if (!ok || cancelled) { reason = FailureCode::inference_failed; return false; }
 
     // Write each completed part to disk.

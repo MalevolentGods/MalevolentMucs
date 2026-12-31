@@ -30,7 +30,7 @@ struct EngineRequest {
 };
 
 // Progress callback: (stage, doneFrames, totalFrames). Returns true to continue,
-// false to request cancellation.
+// false to request cancellation. An empty stage only checks for cancellation.
 using ProgressCb = std::function<bool(const std::string& stage, std::uint64_t done, std::uint64_t total)>;
 
 // Performs separation. On success fills `stems` with ordered label->basename

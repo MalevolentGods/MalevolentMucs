@@ -1,0 +1,58 @@
+// app_paths.cpp - locate the worker, model and user folders at runtime.
+#include "App/app_paths.h"
+
+#include <cstdint>
+#include <cstdlib>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+namespace mm {
+namespace fs = std::filesystem;
+
+fs::path current_executable() {
+    std::error_code ec;
+#if defined(__APPLE__)
+    std::uint32_t size = 0;
+    _NSGetExecutablePath(nullptr, &size);
+    std::vector<char> buf(size + 1, '\0');
+    if (_NSGetExecutablePath(buf.data(), &size) != 0) return {};
+    return fs::weakly_canonical(buf.data(), ec);
+#else
+    return fs::read_symlink("/proc/self/exe", ec);
+#endif
+}
+
+AppPaths resolve_app_paths(const fs::path& executable, const fs::path& home) {
+    AppPaths p;
+    const fs::path bin = executable.parent_path();
+
+    const char* worker = std::getenv("MM_WORKER_PATH");
+    p.worker_path = worker && *worker ? std::string(worker) : (bin / "mm-worker").string();
+
+    const fs::path user_models =
+        home / "Library" / "Application Support" / "Malevolent Mucs" / "models" / "balanced";
+    const char* model = std::getenv("MM_MODEL_ROOT");
+    if (model && *model) {
+        p.model_root = model;
+    } else {
+        p.model_root = user_models.string();
+        std::vector<fs::path> candidates{
+            bin.parent_path() / "Resources" / "models" / "balanced", user_models};
+#if defined(MM_SOURCE_MODEL_ROOT)
+        candidates.emplace_back(MM_SOURCE_MODEL_ROOT);
+#endif
+        std::error_code ec;
+        for (const auto& c : candidates)
+            if (fs::is_regular_file(c / "demucs.ggml", ec)) { p.model_root = c.string(); break; }
+    }
+
+    p.cache_dir = home / ".mm" / "cache";
+    p.scratch_dir = home / ".mm" / "scratch";
+    p.export_dir = home / "Music" / "Malevolent Mucs";
+    return p;
+}
+
+} // namespace mm

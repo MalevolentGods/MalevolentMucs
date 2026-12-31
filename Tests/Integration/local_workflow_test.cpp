@@ -1,0 +1,228 @@
+// local_workflow_test.cpp - AppController against scripted workers: launch
+// failure, worker crash, cancel, 48 kHz round trip and default-setting exports.
+// With MM_MODEL_ROOT set, also cancels the real engine mid-inference.
+#include "App/app_controller.h"
+#include "Audio/resample.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <thread>
+#include <unistd.h>
+
+#define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); return 1; } } while (0)
+
+using namespace mm;
+namespace fs = std::filesystem;
+
+namespace {
+
+double seconds_since(std::chrono::steady_clock::time_point t) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+}
+
+std::string script(const fs::path& p, const std::string& body) {
+    { std::ofstream f(p); f << "#!/bin/sh\nwork=\"$4\"\nread start\n" << body; }
+    fs::permissions(p, fs::perms::owner_all);
+    return p.string();
+}
+
+// 16-bit stereo WAV: a 440 Hz tone with silence before and a click at `click`.
+void write_wav(const fs::path& p, unsigned rate, unsigned frames, unsigned click) {
+    std::vector<short> pcm(frames * 2u);
+    for (unsigned i = 0; i < frames; ++i) {
+        double v = i > rate / 2 ? 0.1 * std::sin(2 * 3.14159265 * 440.0 * i / rate) : 0.0;
+        if (i == click) v = 0.9;
+        pcm[2 * i] = pcm[2 * i + 1] = static_cast<short>(v * 32767);
+    }
+    std::ofstream f(p, std::ios::binary);
+    auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<char*>(&v), 4); };
+    auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<char*>(&v), 2); };
+    const std::uint32_t bytes = frames * 4;
+    f.write("RIFF", 4); u32(36 + bytes); f.write("WAVEfmt ", 8); u32(16);
+    u16(1); u16(2); u32(rate); u32(rate * 4); u16(4); u16(16);
+    f.write("data", 4); u32(bytes);
+    f.write(reinterpret_cast<const char*>(pcm.data()), bytes);
+}
+
+struct Wav { std::uint32_t rate = 0; std::uint16_t bits = 0; std::uint64_t frames = 0; };
+Wav read_wav(const fs::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    char h[44] = {};
+    f.read(h, sizeof h);
+    Wav w; std::uint32_t data = 0;
+    std::memcpy(&w.rate, h + 24, 4);
+    std::memcpy(&w.bits, h + 34, 2);
+    std::memcpy(&data, h + 40, 4);
+    if (w.bits) w.frames = data / (2u * w.bits / 8u);
+    return w;
+}
+
+std::size_t peak_frame(const std::vector<float>& s) {
+    std::size_t best = 0;
+    for (std::size_t i = 0; i < s.size() / 2; ++i)
+        if (std::fabs(s[2 * i]) > std::fabs(s[2 * best])) best = i;
+    return best;
+}
+
+// Runs one separation; optionally cancels after `cancel_after` seconds.
+// Returns the terminal message and the seconds from cancel (or start) to it.
+struct Outcome { bool ok = false; std::string message; double seconds = 0; };
+Outcome separate(AppController& c, double cancel_after = -1) {
+    std::mutex m; Outcome out; bool done = false;
+    c.on_terminated = [&](bool ok, const std::string& msg) {
+        std::lock_guard<std::mutex> l(m); out.ok = ok; out.message = msg; done = true;
+    };
+    auto t0 = std::chrono::steady_clock::now();
+    c.start_separation();
+    if (cancel_after >= 0) {
+        std::this_thread::sleep_for(std::chrono::duration<double>(cancel_after));
+        t0 = std::chrono::steady_clock::now();
+        c.cancel();
+    }
+    while (seconds_since(t0) < 60) {
+        { std::lock_guard<std::mutex> l(m); if (done) break; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    out.seconds = seconds_since(t0);
+    c.on_terminated = nullptr;
+    return out;
+}
+
+} // namespace
+
+int main() {
+    const fs::path tmp = fs::temp_directory_path() / ("mm_local_workflow_" + std::to_string(::getpid()));
+    fs::create_directories(tmp / "scratch");
+    const char* model_env = std::getenv("MM_MODEL_ROOT");
+    const std::string real_model = model_env ? model_env : "";
+
+    // ---- Paths do not depend on the working directory -----------------------
+    ::unsetenv("MM_WORKER_PATH");
+    ::unsetenv("MM_MODEL_ROOT");
+    {
+        fs::path contents = tmp / "X.app" / "Contents";
+        auto p = resolve_app_paths(contents / "MacOS" / "X", tmp / "home");
+        CHECK(p.worker_path == (contents / "MacOS" / "mm-worker").string());
+        fs::create_directories(contents / "Resources/models/balanced");
+        std::ofstream(contents / "Resources/models/balanced/demucs.ggml") << "x";
+        p = resolve_app_paths(contents / "MacOS" / "X", tmp / "home");
+        CHECK(p.model_root == (contents / "Resources/models/balanced").string());
+        CHECK(fs::path(p.export_dir).is_absolute());
+    }
+
+    const unsigned rate = 48000, frames = 96001, click = 60000;
+    write_wav(tmp / "My Song.wav", rate, frames, click);
+
+    AppController c;
+    c.setup_catalog();
+    AppPaths p;
+    p.scratch_dir = tmp / "scratch";
+    p.cache_dir = tmp / "cache";
+    p.export_dir = tmp / "Music" / "Malevolent Mucs"; // does not exist yet
+    p.model_root = "/nonexistent";
+    auto use = [&](const std::string& worker) { p.worker_path = worker; c.set_paths(p); };
+
+    use("mm-worker-that-does-not-exist");
+    CHECK(c.import_local((tmp / "My Song.wav").string(), false).empty());
+    CHECK(c.review().sample_rate == rate && c.review().decoded_frames == frames);
+
+    // ---- A worker that cannot start, or dies, is a reported failure ----------
+    auto r = separate(c);
+    CHECK(!r.ok && r.message.find("could not be started") != std::string::npos);
+
+    use(script(tmp / "crash.sh", "echo '{\"v\":1,\"type\":\"accepted\",\"job\":\"app-1\"}'\nkill -SEGV $$\n"));
+    r = separate(c);
+    CHECK(!r.ok && r.message.find("stopped unexpectedly") != std::string::npos);
+    CHECK(!fs::exists(p.scratch_dir / "input.f32")); // staged audio is removed
+
+    // ---- Cancel reaches a silent worker, and a stuck one is terminated -------
+    use(script(tmp / "polite.sh", "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"));
+    r = separate(c, 0.3);
+    CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 1.0);
+
+    use(script(tmp / "stuck.sh", "exec sleep 30\n"));
+    r = separate(c, 0.3);
+    CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 6.5);
+
+    // ---- 48 kHz: worker sees 44.1 kHz, stems return on the source timeline ---
+    use(script(tmp / "copy.sh",
+        "printf '%s' \"$start\" > \"$work/start.json\"\n"
+        "cp \"$work/input.f32\" \"$work/seen.f32\"\n"
+        "for s in vocals drums bass other; do cp \"$work/input.f32\" \"$work/$s.f32\"; done\n"
+        "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
+        "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
+        "\"stems\":{\"vocals\":\"vocals.f32\",\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\"}}'\n"));
+    r = separate(c);
+    if (!r.ok) std::fprintf(stderr, "message: %s\n", r.message.c_str());
+    CHECK(r.ok);
+    {
+        std::ifstream f(p.scratch_dir / "start.json");
+        std::string start((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+        CHECK(start.find("\"rate\":\"44100\"") != std::string::npos);
+        const auto expect = output_length(frames, rate, 44100);
+        CHECK(fs::file_size(p.scratch_dir / "seen.f32") == expect * 8);
+        std::string err;
+        auto stems = c.load_stem_buffers(err);
+        CHECK(stems.size() == 4);
+        for (auto& s : stems) {
+            CHECK(s.frames == frames);
+            CHECK(peak_frame(s.samples) == click); // no drift from either conversion
+        }
+        // The round trip keeps the tone's level and phase.
+        auto orig = c.original_timeline(err);
+        CHECK(orig.has_value());
+        double e = 0, n = 0;
+        for (std::size_t i = 70000; i < 95000; ++i) {
+            double d = stems[0].samples[2 * i] - (*orig)[2 * i];
+            e += d * d; n += (*orig)[2 * i] * (*orig)[2 * i];
+        }
+        CHECK(e / n < 1e-4); // better than 40 dB
+    }
+
+    // ---- Exports with untouched settings, into the proposed folder -----------
+    const std::string dest = c.review().destination;
+    CHECK(dest == p.export_dir.string());
+    std::string err = c.export_stems(dest);
+    if (!err.empty()) std::fprintf(stderr, "export: %s\n", err.c_str());
+    CHECK(err.empty());
+    CHECK(fs::path(c.last_published()).filename() == "My-Song-stems");
+    for (const char* s : {"vocals", "drums", "bass", "other"}) {
+        auto w = read_wav(fs::path(c.last_published()) / ("My-Song-" + std::string(s) + ".wav"));
+        CHECK(w.rate == rate && w.bits == 24 && w.frames == frames);
+    }
+    CHECK(c.export_mix(dest).empty());
+    {
+        auto w = read_wav(fs::path(c.last_published()) / "My-Song-mix.wav");
+        CHECK(w.rate == rate && w.bits == 24 && w.frames == frames);
+    }
+    // A repeat keeps the first export and picks a new name.
+    CHECK(c.export_stems(dest).empty());
+    CHECK(fs::path(c.last_published()).filename() == "My-Song-stems 2");
+    CHECK(!c.export_stems((tmp / "missing").string()).empty());
+    // A failed export leaves nothing behind.
+    ExportSettings flac; flac.format = ExportFormat::flac;
+    c.set_settings(flac);
+    CHECK(!c.export_stems(dest).empty());
+    int entries = 0;
+    for (auto& e : fs::directory_iterator(dest)) { (void)e; ++entries; }
+    CHECK(entries == 3);
+
+    // ---- The real engine stops mid-window when cancelled ---------------------
+    if (!real_model.empty()) {
+        p.model_root = real_model;
+        use(MM_WORKER_PATH);
+        r = separate(c, 2.0);
+        std::fprintf(stderr, "real engine: cancelled in %.2f s\n", r.seconds);
+        CHECK(!r.ok && r.message == "Separation cancelled." && r.seconds < 3.0);
+    }
+
+    fs::remove_all(tmp);
+    std::puts("local_workflow_test: OK");
+    return 0;
+}

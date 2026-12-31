@@ -68,6 +68,7 @@ set(MM_CORE_SOURCES
   Source/Audio/waveforms.cpp
   Source/Audio/playback.cpp
   Source/Audio/decode.cpp
+  Source/Audio/resample.cpp
   Source/Audio/timeline.cpp
   Source/Export/raw_export.cpp
   Source/Export/verify_export.cpp
