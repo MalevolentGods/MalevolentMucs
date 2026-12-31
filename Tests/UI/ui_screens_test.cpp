@@ -86,7 +86,7 @@ void check_layout(juce::Component& root, const juce::String& where) {
             fail(name_of(*a) + " is too narrow");
         for (int j = i + 1; j < root.getNumChildComponents(); ++j) {
             auto* b = root.getChildComponent(j);
-            if (dynamic_cast<ui::StemFissionDialog*>(b)) continue; // a popup covers the screen
+            if (dynamic_cast<ui::ModelDialog*>(b)) continue; // a popup covers the screen
             if (shown(b) && a->getBounds().intersects(b->getBounds()))
                 fail(name_of(*a) + " overlaps " + name_of(*b));
         }
@@ -117,8 +117,7 @@ public:
         ctrl_ = std::make_unique<AppController>();
         paths_.scratch_dir = tmp_ / "scratch";
         paths_.export_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString() + "/Music/Malevolent Mucs";
-        paths_.user_model_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
-                              + "/Library/Application Support/Malevolent Mucs/models/balanced";
+        paths_.models_dir = "/Users/you/Library/Application Support/Malevolent Mucs/models"; // shown only; replaced below
         paths_.model_root = (tmp_ / "none").string();
         paths_.stem_fission_dir = tmp_ / "stem-fission";
         paths_.youtube_dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName().toStdString()
@@ -128,6 +127,7 @@ public:
         window_ = std::make_unique<MainWindow>(*ctrl_);
         // The screens above show the real folder. Import must never use the tools in it.
         paths_.youtube_dir = tmp_ / "no-tools";
+        paths_.models_dir = tmp_ / "models";
         ctrl_->set_paths(paths_);
         content().on_quit = [this] { quit_asked_ = true; };
         window_->setAlpha(0.0f); // do not disturb the desktop
@@ -159,8 +159,10 @@ private:
     void wait_screen(AppScreen s, const char* what) { wait(what, [this, s] { return content().screen() == s; }); }
     void click(const char* text) {
         step([this, text] {
-            auto* b = find<juce::Button>(content(), [&](juce::Button& x) { return x.getButtonText() == ui::u8(text) || x.getTitle() == ui::u8(text); });
-            if (!b || !b->isEnabled()) { std::fprintf(stderr, "FAIL no enabled button '%s'\n", text); ++failures; return; }
+            auto* b = find<juce::Button>(content(), [&](juce::Button& x) {
+                return x.isEnabled() && (x.getButtonText() == ui::u8(text) || x.getTitle() == ui::u8(text));
+            });
+            if (!b) { std::fprintf(stderr, "FAIL no enabled button '%s'\n", text); ++failures; return; }
             b->triggerClick();
         });
         pause(3);
@@ -273,15 +275,21 @@ private:
         click("Check again");
         step([this] { EXPECT(content().screen() == AppScreen::first_run && has_text("was not found")); });
         shoot("FirstRun-still-missing");
+        click("Download Balanced");
+        step([this] {
+            EXPECT(has_text("Download Balanced") && has_text("Hugging Face") && has_text("terms for the weights are unclear"));
+            EXPECT(!ctrl_->setting_up() && !fs::exists(paths_.models_dir)); // nothing moves before a yes
+        });
+        shoot("FirstRun-download");
+        click("Not now");
+        step([this] { EXPECT(content().screen() == AppScreen::first_run); });
         click("Later");
         shoot("Setup-no-model");
         step([this] {
             fs::create_directories(tmp_ / "none");
             std::ofstream(tmp_ / "none" / "demucs.ggml") << "x";
         });
-        click("Balanced. Demucs. 2 or 4 parts. Not installed.");
-        click("Check again");
-        wait_screen(AppScreen::setup, "setup after the model was added");
+        click("Balanced. Demucs. 2 or 4 parts. Not installed."); // finds the copy that appeared
         shoot("Setup-empty");
 
         plan_youtube();
@@ -326,6 +334,27 @@ private:
         shoot("StemFission-large");
         click("Not now");
         step([this] { EXPECT(!has_text("Set up Stem Fission Large")); });
+        // ---- Extended: a failed download, then the model and its six parts
+        click("Extended. Demucs. 2 or 6 parts. Not installed.");
+        step([this] { EXPECT(has_text("Download Extended") && has_text("The piano part is weak") && has_text("non-commercial"));
+            ctrl_->set_demucs_source("file:///missing/"); // set_paths brings back the real one
+        });
+        shoot("Extended");
+        click("Download");
+        wait("download failure", [this] { return has_text("Extended isn’t ready"); });
+        shoot("Extended-failed");
+        click("Close");
+        click("High quality. Demucs. 2 or 4 parts. Not installed.");
+        shoot("HighQuality");
+        click("Not now");
+        step([this] { place_extended(); ctrl_->set_paths(paths_); content().show(AppScreen::setup); });
+        click("Extended. Demucs. 2 or 6 parts. Works offline.");
+        step([this] { EXPECT(ctrl_->review().mode == 6 && has_text("Guitar") && has_text("Piano")); });
+        shoot("Setup-extended");
+        click("Remove Extended");
+        shoot("Extended-remove");
+        click("Keep it");
+        click("Balanced. Demucs. 2 or 4 parts. Works offline.");
         click("Split into: 2 parts");
         step([this] { EXPECT(ctrl_->review().mode == 2 && has_text("Accompaniment")); });
         click("Split into: 4 parts");
@@ -407,6 +436,38 @@ private:
         shoot("Exported-mix");
         click("Back to stems");
 
+        // ---- six parts in the mixer and the export
+        click("Change model or parts");
+        click("Extended. Demucs. 2 or 6 parts. Works offline.");
+        step([this] {
+            worker("six.sh", "for s in vocals drums bass other; do cp '" + tmp_.string() + "/'$s.f32 \"$work/\"; done\n"
+                "cp '" + tmp_.string() + "/other.f32' \"$work/guitar.f32\"; cp '" + tmp_.string() + "/drums.f32' \"$work/piano.f32\"\n"
+                "n=$(printf '%s' \"$start\" | sed 's/.*\"frames\":\"\\([0-9]*\\)\".*/\\1/')\n"
+                "echo '{\"v\":1,\"type\":\"complete\",\"job\":\"app-1\",\"frames\":'$n',\"rate\":44100,\"channels\":2,"
+                "\"stems\":{\"drums\":\"drums.f32\",\"bass\":\"bass.f32\",\"other\":\"other.f32\",\"vocals\":\"vocals.f32\","
+                "\"guitar\":\"guitar.f32\",\"piano\":\"piano.f32\"},\"device\":\"gpu\"}'\n");
+        });
+        click("Separate into 6 parts");
+        wait_screen(AppScreen::stems, "six stems");
+        click("Mute Piano");
+        step([this] { EXPECT(has_text("As heard, no piano") && has_text("separated with Extended on the GPU")); });
+        shoot("Stems-six");
+        click("Mute Guitar");
+        step([this] { EXPECT(has_text("As heard, 4 of 6 parts")); });
+        click("Export 6 stems");
+        wait_screen(AppScreen::exported, "exported six");
+        step([this] { EXPECT(has_text("6 stems saved") && has_text("All six start")); });
+        shoot("Exported-six");
+        click("Back to stems");
+        click("Change model or parts");
+        click("Remove Extended");
+        click("Remove");
+        step([this] { EXPECT(ctrl_->selected_model() == "balanced" && ctrl_->review().mode == 4); });
+        step([this] { paths_.worker_path = (tmp_ / "good.sh").string(); ctrl_->set_paths(paths_); });
+        click("Separate into 4 parts");
+        wait_screen(AppScreen::stems, "four stems again");
+        click("Mute Vocals");
+
         // ---- another job keeps the result: cancel, crash, close prompt
         click("Change model or parts");
         step([this] { worker("slow.sh", progress(46) + "read cancel\necho '{\"v\":1,\"type\":\"cancelled\",\"job\":\"app-1\"}'\n"); });
@@ -467,6 +528,13 @@ private:
         std::printf("ui_screens_test: %s\n", failures ? "FAILED" : "OK");
         setApplicationReturnValue(failures ? 1 : 0);
         quit();
+    }
+
+    void place_extended() { // the right size is what counts as installed
+        const auto& m = *find_demucs_model(EngineFamily::demucs_extended);
+        fs::create_directories(paths_.models_dir / m.key);
+        std::ofstream(paths_.models_dir / m.key / m.files[0].name) << "x";
+        fs::resize_file(paths_.models_dir / m.key / m.files[0].name, m.files[0].bytes);
     }
 
     // ---- sample audio: a 3:42 recording and four different stems ---------------

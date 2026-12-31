@@ -19,6 +19,8 @@ inline const juce::Colour slime{0xffb9f03e};
 inline const juce::Colour coral{0xffff7d93};
 inline const juce::Colour amber{0xffffb04a};
 inline const juce::Colour lilac{0xffb9a2ff};
+inline const juce::Colour sky{0xff62c8ff};
+inline const juce::Colour mint{0xff45dcb4};
 } // namespace col
 
 juce::Colour part_colour(const std::string& label);

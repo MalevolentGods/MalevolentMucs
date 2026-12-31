@@ -48,6 +48,9 @@ struct SetupCheck {
 };
 
 struct SetupPlan {
+    std::string about;                // what the model is, above the checks
+    std::string footer;               // what stays afterwards, below them
+    bool weights_only = false;        // a plain download, nothing to set up
     std::vector<SetupCheck> checks;   // in display order
     std::uint64_t download_bytes = 0; // what is still missing
     std::uint64_t disk_bytes = 0;     // free space needed during setup
@@ -71,6 +74,7 @@ enum class SetupStep { python, packages, model, check };
 struct SetupProgress {
     SetupStep step = SetupStep::python;
     std::uint64_t done = 0, total = 0; // bytes; total is 0 when unknown
+    bool weights_only = false;         // the model step is all there is
 };
 
 struct SetupResult {

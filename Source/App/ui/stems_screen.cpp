@@ -207,6 +207,9 @@ public:
         g.fillRoundedRectangle(getLocalBounds().toFloat(), 18.0f);
     }
     void resized() override {
+        if (getWidth() < 136) { resize_slim(); return; }
+        title_.set_font(display_font(21));
+        db_.set_justification(juce::Justification::right);
         auto r = getLocalBounds().reduced(18);
         title_.setBounds(r.removeFromTop(31));
         auto buttons = r.removeFromBottom(36);
@@ -222,6 +225,22 @@ public:
     }
 
 private:
+    // Six parts in a small window: everything in one column.
+    void resize_slim() {
+        title_.set_font(display_font(16));
+        db_.set_font(semi_font(15));
+        db_.set_justification(juce::Justification::horizontallyCentred);
+        auto r = getLocalBounds().reduced(9, 14);
+        title_.setBounds(r.removeFromTop(26));
+        solo_.setBounds(r.removeFromBottom(32));
+        r.removeFromBottom(6);
+        mute_.setBounds(r.removeFromBottom(32));
+        r.removeFromBottom(6);
+        db_.setBounds(r.removeFromBottom(20));
+        const int h = juce::jlimit(80, 220, r.getHeight() - 24);
+        fader_.setBounds(r.withSizeKeepingCentre(juce::jmin(72, r.getWidth()), h + 24));
+    }
+
     std::string label_;
     TextBlock title_, db_;
     Fader fader_;
@@ -492,6 +511,8 @@ void StemsScreen::refresh_export() {
     mix_caption_.set_text(exporting_ ? juce::String()
                           : heard.isEmpty() ? juce::String("Everything is muted")
                           : silent.isEmpty() ? juce::String("As heard, all parts")
+                          : heard.size() > 2 && silent.size() > 1
+                              ? "As heard, " + juce::String(heard.size()) + " of " + juce::String(channels_.size()) + " parts"
                           : heard.size() == 1 ? "As heard, only " + heard[0]
                           : silent.size() == 1 && !solo ? "As heard, no " + silent[0]
                                                         : "As heard, " + heard.joinIntoString(" and "));
@@ -548,10 +569,11 @@ void StemsScreen::resized() {
     transport_note_.setBounds(mid(bar, transport_note_.height_for(bar.getWidth())));
 
     export_area_ = bottom.removeFromRight(juce::jlimit(346, 376, getWidth() * 376 / 1280));
-    const int n = channels_.size();
+    const int n = channels_.size(), space = n > 4 ? 8 : 14;
+    bottom.removeFromRight(14 - space);
     for (int i = 0; i < n; ++i) {
-        channels_[i]->setBounds(bottom.removeFromLeft((bottom.getWidth() - 14 * (n - i)) / (n - i)));
-        bottom.removeFromLeft(14);
+        channels_[i]->setBounds(bottom.removeFromLeft((bottom.getWidth() - space * (n - i)) / (n - i)));
+        bottom.removeFromLeft(space);
     }
 
     // ---- export panel: spread the rows over the free height
@@ -563,8 +585,9 @@ void StemsScreen::resized() {
     export_title_.setBounds(x.removeFromTop(30));
     x.removeFromTop(gap);
     auto boxes = x.removeFromTop(48);
+    const int columns = choices_.size() > 4 ? 3 : 2, wide = (boxes.getWidth() + 8) / columns;
     for (int i = 0; i < choices_.size(); ++i)
-        choices_[i]->setBounds(boxes.getX() + (i % 2) * (boxes.getWidth() / 2 + 4), boxes.getY() + (i / 2) * 28, boxes.getWidth() / 2 - 4, 20);
+        choices_[i]->setBounds(boxes.getX() + (i % columns) * wide, boxes.getY() + (i / columns) * 28, wide - 8, 20);
     x.removeFromTop(gap);
     auto selects = x.removeFromTop(55);
     const float unit = static_cast<float>(selects.getWidth() - 16) / 3.2f;

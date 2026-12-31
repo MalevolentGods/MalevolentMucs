@@ -27,7 +27,10 @@ struct JobId {
     bool operator==(const JobId& o) const { return id == o.id; }
 };
 
-enum class EngineFamily { balanced, stem_fission_small, stem_fission_large };
+enum class EngineFamily {
+    balanced, demucs_fast, demucs_high_quality, demucs_extended,
+    stem_fission_small, stem_fission_large
+};
 
 // Where the engine runs. Optional in both directions; absent means the CPU.
 enum class ComputeDevice { cpu, gpu };
@@ -45,7 +48,7 @@ struct StartRequest {
     std::uint64_t rate = 0;
     std::string model;    // catalog key e.g. "balanced" / "stem-fission-v1-small"
     std::string revision; // verified installed model revision
-    int mode = 4;         // model-advertised mode (2 or 4 for current engines)
+    int mode = 4;         // model-advertised mode (2, 4 or, for Extended, 6)
     int threads = 1;      // positive bounded thread budget
     std::uint64_t shiftFrames = 0; // engine-specific shift (0-22050 for HTDemucs)
 };

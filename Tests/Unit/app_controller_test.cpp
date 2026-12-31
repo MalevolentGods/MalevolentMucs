@@ -30,7 +30,7 @@ int main() {
     // ---- catalog + setup model ---------------------------------------------
     AppController c;
     c.setup_catalog();
-    CHECK(c.catalog().size() >= 3); // balanced + 2 stem fission
+    CHECK(c.catalog().size() == 6); // 4 Demucs + 2 Stem Fission
     CHECK(c.balanced_installed() == false);
 
     auto sm = c.setup_model();
@@ -59,11 +59,43 @@ int main() {
     std::string reason = c.ensure_balanced_available();
     CHECK(reason.empty());
     CHECK(c.balanced_installed() == true);
-    std::string install = c.install_balanced();
-    CHECK(install.empty());
+    CHECK(!c.model_removable("balanced")); // not downloaded by the app
+    CHECK(!c.remove_model("balanced").empty() && fs::exists(tmp / "model" / "demucs.ggml"));
 
     auto sm2 = c.setup_model();
     CHECK(sm2.models[0].installed == true);
+
+    // ---- the other Demucs models: only complete files count ------------------
+    p.models_dir = tmp / "models";
+    c.set_paths(p);
+    CHECK(!c.model_installed("demucs-extended") && !c.select_model("demucs-extended"));
+    const auto place = [&](const DemucsModel& m) {
+        fs::create_directories(tmp / "models" / m.key);
+        for (auto& f : m.files) {
+            std::ofstream(tmp / "models" / m.key / f.name) << "x";
+            fs::resize_file(tmp / "models" / m.key / f.name, f.bytes); // sparse
+        }
+    };
+    place(*find_demucs_model(EngineFamily::demucs_extended));
+    CHECK(c.model_installed("demucs-extended") && c.model_removable("demucs-extended"));
+    CHECK(c.select_model("demucs-extended") && c.review().mode == 6);
+    CHECK(c.review().expected_parts == (std::vector<std::string>{"vocals", "drums", "bass", "guitar", "piano", "other"}));
+    c.set_mode(2);
+    CHECK(c.select_model("balanced") && c.review().mode == 2); // the choice of two parts stays
+    c.set_mode(4);
+    CHECK(c.review().mode == 4 && c.review().expected_parts.size() == 4);
+    CHECK(c.select_model("demucs-extended") && c.review().mode == 6);
+    c.set_device(ComputeDevice::gpu);
+    CHECK(c.job_device() == ComputeDevice::gpu);
+    CHECK(c.remove_model("demucs-extended").empty() && !fs::exists(tmp / "models" / "demucs-extended"));
+    CHECK(c.selected_model() == "balanced" && c.review().mode == 4);
+
+    // A Balanced model that the app downloaded can go again.
+    fs::remove(tmp / "model" / "demucs.ggml");
+    CHECK(!c.balanced_installed());
+    place(*find_demucs_model(EngineFamily::balanced));
+    CHECK(c.balanced_installed() && c.model_removable("balanced") && c.remove_model("balanced").empty());
+    CHECK(!c.balanced_installed() && !c.ensure_balanced_available().empty());
 
     // ---- import rejection: nonexistent file gives a specific reason ----------
     std::string err = c.import_local((tmp / "nope.wav").string(), false);

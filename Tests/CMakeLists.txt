@@ -84,6 +84,8 @@ mm_register_test(stem_fission offline
 mm_register_test(stem_fission_setup offline
     ${CMAKE_CURRENT_SOURCE_DIR}/Unit/stem_fission_setup_test.cpp)
 mm_uses_scripts(mm_stem_fission_setup)
+mm_register_test(demucs_setup offline
+    ${CMAKE_CURRENT_SOURCE_DIR}/Unit/demucs_setup_test.cpp)
 
 # --- Unit: model installer (US4, T055/T057) ---------------------------------
 mm_register_test(installer offline
@@ -100,6 +102,8 @@ add_executable(mm_youtube_live ${PROJECT_SOURCE_DIR}/Tools/youtube_live.cpp)
 target_link_libraries(mm_youtube_live PRIVATE mm_app_core Threads::Threads)
 add_executable(mm_stem_fission_live ${PROJECT_SOURCE_DIR}/Tools/stem_fission_live.cpp)
 target_link_libraries(mm_stem_fission_live PRIVATE mm_core Threads::Threads)
+add_executable(mm_demucs_live ${PROJECT_SOURCE_DIR}/Tools/demucs_live.cpp)
+target_link_libraries(mm_demucs_live PRIVATE mm_core Threads::Threads)
 
 # --- Unit: local import intake (US1, T026) -------------------------------------
 mm_register_test(local_picker offline

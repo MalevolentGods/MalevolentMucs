@@ -6,9 +6,9 @@
 #include "Platform/platform.h"
 #include "Platform/process.h"
 #include "Tests/Support/env.h"
+#include "Tests/Support/file_url.h"
 #include "Tests/Support/script.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -27,14 +27,6 @@ std::string get(const fs::path& p) {
     return {std::istreambuf_iterator<char>(f), {}};
 }
 HostSystem mac(std::uint64_t memory_gib = 64) { return {HostOs::macos, "15.2", true, memory_gib << 30, 500000000000ULL, true}; }
-// curl does not accept spaces in a URL.
-std::string url_of(const fs::path& p) {
-    std::string out = "file://", path = path_utf8(p);
-    if (path[0] != '/') out += '/';
-    std::replace(path.begin(), path.end(), '\\', '/');
-    for (char c : path) c == ' ' ? out += "%20" : out += c;
-    return out;
-}
 const SetupCheck* row(const SetupPlan& p, const std::string& label) {
     for (auto& c : p.checks) if (c.label == label) return &c;
     return nullptr;
@@ -128,7 +120,7 @@ int main() {
             f.bytes = fs::file_size(tmp / "server" / f.name);
             m.total_bytes += f.bytes;
         }
-        m.download_reference = url_of(tmp / "server") + "/";
+        m.download_reference = test::file_url(tmp / "server") + "/";
     };
     shrink(small);
     shrink(large);
@@ -155,7 +147,7 @@ int main() {
     tar.log = tmp / "log";
     CHECK(run_process(tar, {}).ok());
     StemFissionSources s;
-    s.uv_url = url_of(tmp / "server" / archive);
+    s.uv_url = test::file_url(tmp / "server" / archive);
     s.uv_sha256 = sha256_of_file(tmp / "server" / archive).sha256;
     s.uv_bytes = fs::file_size(tmp / "server" / archive);
     s.python_version = "3.12";

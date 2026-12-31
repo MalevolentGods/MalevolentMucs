@@ -64,7 +64,7 @@ document records the implemented structure as of this build.
 
 ## GPU inference (macOS, added 2026-12-31)
 
-- `Worker/demucs_metal.mm` runs one HTDemucs window as a single MPSGraph, built from
+- `Worker/demucs_metal.mm` runs one HTDemucs or HDemucs v3 window as a single MPSGraph per network, built from
   the weights `load_demucs_model` already loaded. It includes the STFT and its inverse.
   Normalisation over the track, overlap-add and output files are shared with the CPU.
 - No new dependency or download: Metal and MPSGraph are part of macOS. Built when
@@ -188,6 +188,29 @@ document records the implemented structure as of this build.
   (FR-017).
 - Tests: `Tests/Unit/{stem_fission,installer}_test.cpp`.
 
+### Demucs models
+
+- `Source/Models/demucs_models.cpp` is the one list of the four Demucs models: files,
+  sizes, SHA-256, source and output order. The catalog, the downloader and the worker
+  read it. Balanced and High quality (HTDemucs, HTDemucs FT) and Fast (HDemucs MMI v3)
+  make four parts. Extended (HTDemucs 6s) makes six, with guitar and piano.
+- High quality runs four networks and takes one part from each. They run one after
+  another on the CPU, and as four graphs on the GPU.
+- `Source/Models/demucs_setup.cpp` downloads the weights after the user agrees, into
+  `models/<key>` in the app's data folder, and removes them again. `download.cpp` has the
+  resumable, verified download that Stem Fission shares. A Balanced file that came with the
+  app, or that `MM_MODEL_ROOT` names, is used first and never removed.
+- Measured on an M5 Ultra, worker process only, synthetic music. GPU, 128 s of audio:
+  Balanced 1.5 s, Extended 1.3 s, Fast 2.1 s, High quality 4.6 s, with 0.8 to 2.4 GB of
+  memory. CPU, 16 s of audio: 22 s, 22 s, 13 s and 91 s, with 3 to 4 GB. The times that
+  the app shows for a 4-minute song are scaled from these. GPU and CPU stems agree to
+  85 dB or better. Other computers are not measured.
+- Order of guitar and piano was checked with synthetic instruments: all four pianos went to
+  the piano part or to "other", never to guitar. The parts are still unreliable: a steel guitar went to
+  piano, and a distorted one to "other". No real songs were compared.
+- Tests: `Tests/Unit/demucs_setup_test.cpp`, and `mm_local_workflow` with
+  `MM_DEMUCS_MODELS` set to a folder that holds the real models.
+
 ### Optional Python runtime for Stem Fission
 
 Stem Fission runs in Python instead of a native adapter (T062), by the maintainer's
@@ -204,7 +227,7 @@ decision of 2026-12-31. The rest of the app never needs it.
   `run_separation` starts it through `worker_args`. Its `--self-test` compares the GPU
   with the CPU and records in `device.txt` which one to use. GPUs run in 16-bit precision, and
   a chunk that overflows is repeated in 32-bit. It follows the "Run on" choice.
-- `Source/App/ui/stem_fission_dialog.cpp` is the popup.
+- `Source/App/ui/model_dialog.cpp` is the popup. The Demucs downloads use it too.
 - Tests: `Tests/Unit/stem_fission_setup_test.cpp` (stand-in downloads, no network) and
   `Tests/Worker/stem_fission_worker_test.py` (tiny random models; run it with a Python
   that has stem-fission, for example the one the app sets up).

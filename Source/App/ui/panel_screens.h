@@ -42,7 +42,7 @@ private:
 class FirstRunScreen final : public PanelScreen {
 public:
     explicit FirstRunScreen(const juce::String& model_folder);
-    std::function<void()> on_check, on_later;
+    std::function<void()> on_download, on_check, on_later;
     void set_message(const juce::String& m) { problem_.set_text(m); resized(); }
 
 private:

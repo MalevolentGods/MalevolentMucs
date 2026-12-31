@@ -339,7 +339,8 @@ ParsedStart parse_start_request(const std::string& line) {
     if (input.find_first_of("/\\") != std::string::npos)
         throw std::invalid_argument("path delimiters not allowed in input");
     static const std::vector<std::string> kApproved = {
-        "balanced", "stem-fission-v1-small", "stem-fission-v1-large"};
+        "balanced", "demucs-fast", "demucs-high-quality", "demucs-extended",
+        "stem-fission-v1-small", "stem-fission-v1-large"};
     if (device != "cpu" && device != "gpu") throw std::invalid_argument("unknown device");
     bool approved=false;
     for (const auto& k : kApproved) if (model==k){ approved=true; break; }

@@ -27,6 +27,8 @@ juce::Colour part_colour(const std::string& label) {
     if (label == "vocals") return col::slime;
     if (label == "drums") return col::coral;
     if (label == "bass") return col::amber;
+    if (label == "guitar") return col::sky;
+    if (label == "piano") return col::mint;
     if (label == "mix") return col::cream;
     return col::lilac; // other, accompaniment
 }

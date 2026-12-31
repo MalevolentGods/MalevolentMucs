@@ -33,7 +33,7 @@ set(MM_APP_UI_SOURCES
     ui/monster.cpp
     ui/panel_screens.cpp
     ui/setup_screen.cpp
-    ui/stem_fission_dialog.cpp
+    ui/model_dialog.cpp
     ui/stems_screen.cpp
     ui/widgets.cpp)
 if(APPLE)

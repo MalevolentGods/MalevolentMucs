@@ -49,7 +49,8 @@ verified-against-manifest files become active (FR-015).
 
 | Model | Version | Origin | Right status / obligation |
 |-------|---------|--------|--------------------------|
-| balanced (htdemucs) | pin per research §2 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MT code ≠ weight rights (research §2). Local working copy verified (SHA-256 `72b17c42...`); **distribution still BLOCKED** until upstream weight redistribution permission documented. |
+| balanced (htdemucs), demucs-fast (hdemucs_mmi), demucs-high-quality (htdemucs_ft) | 8f58ac04 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MIT code ≠ weight rights (research §2). The maintainer calls the weights' licence unclear, because part of the training music (MusDB) is for research only. Not bundled or hosted by us. The user can download them from Hugging Face in the app after a notice; size and SHA-256 are checked. **Public release BLOCKED** until the rights are documented. |
+| demucs-extended (htdemucs_6s) | 8f58ac04 | As above | **UNCERTAIN, probably non-commercial** — trained on Meta's own data; the maintainer expects CC BY-NC. Otherwise as above. |
 | stem-fission-v1-small | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | Not bundled. The user downloads the original files from Hugging Face in the app; size and SHA-256 are checked. |
 | stem-fission-v1-large | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | As above. |
 
@@ -58,6 +59,7 @@ verified-against-manifest files become active (FR-015).
 - [x] Balanced local `.ggml` downloaded + size/SHA-256 checked + `load_demucs_model` loads (533 tensors, 4-source).
 - [x] Catalog entries for SF v1-Small/Large carry per-role digests from `stem-fission.reference.json`.
 - [x] Stem Fission weights are verified against the catalog when a user sets the model up.
+- [x] Every Demucs file is verified against `Source/Models/demucs_models.cpp` when a user downloads it.
 - [ ] demucs weight **distribution** permission recorded (currently UNCERTAIN — blocks release).
 - [x] Component provenance/licenses recorded above.
 
@@ -65,6 +67,7 @@ verified-against-manifest files become active (FR-015).
 
 - **JUCE AGPL-3.0**: source-release obligation is accepted for this open-source
   project. Confirm the About/notice ships AGPL text + source offer.
-- **demucs weight rights**: recorder of upstream redistribution permission
-  required before Balanced is offered for download (research §2).
+- **demucs weight rights**: a record of upstream permission is required before an app
+  that offers any of the four Demucs downloads is released publicly (research §2).
+  Development builds offer them, with the uncertainty shown before each download.
 - **packaging/signing + win-x64 (Zeus) acceptance**: T068 gate not yet run.

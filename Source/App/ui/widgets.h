@@ -66,6 +66,7 @@ public:
     Segmented(const juce::StringArray& names, const juce::String& group_name);
     void select(int index);
     int selected() const { return selected_; }
+    void set_name(int index, const juce::String& name);
     std::function<void(int)> on_change;
     void resized() override;
 

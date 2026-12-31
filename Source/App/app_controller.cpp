@@ -10,6 +10,7 @@
 #include "Import/youtube_provider.h"
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
+#include "Models/demucs_models.h"
 #include "Platform/platform.h"
 #include "Platform/process.h"
 
@@ -23,17 +24,15 @@
 namespace mm {
 namespace {
 
-// The Balanced default model catalog id / entry basename (worker/demucs_adapter
-// reads model_root/demucs.ggml).
+// The default model, and its file (the worker reads model_root/demucs.ggml).
 constexpr const char* kBalancedKey = "balanced";
 constexpr const char* kSmallKey = "stem-fission-v1-small";
 constexpr const char* kLargeKey = "stem-fission-v1-large";
 constexpr const char* kBalancedFile = "demucs.ggml";
-constexpr const char* kBalancedName = "Balanced";
-constexpr std::uint64_t kBalancedBytes = 83994361; // docs/models/balanced_manifest.md
-constexpr FrameRate kModelRate = 44100; // HTDemucs input and output rate
+constexpr FrameRate kModelRate = 44100; // input and output rate of every model
 constexpr std::size_t kPeakBins = 4096;
-const char* const kPartOrder[] = {"vocals", "drums", "bass", "other"};
+// Shown and exported in this order. Four parts leave out guitar and piano.
+const char* const kPartOrder[] = {"vocals", "drums", "bass", "guitar", "piano", "other"};
 
 bool has_file(const std::filesystem::path& p, bool is_dir = false) {
     std::error_code ec;
@@ -171,60 +170,50 @@ void remove_stale_jobs(const std::filesystem::path& scratch) {
 }
 
 void AppController::setup_catalog() {
-    // The signed catalog is immutable-ish here: Balanced is the default; Stem
-    // Fission variants remain on-demand. (Catalog entry id/version uniqueness is
-    // enforced by Catalog::add; build fresh so it is idempotent.)
+    // Balanced is the default; the others are there on demand. (Catalog entry
+    // id/version uniqueness is enforced by Catalog::add; build fresh so it is
+    // idempotent.)
     Catalog c;
-    ModelEntry balanced;
-    balanced.id = kBalancedKey;
-    balanced.version = "balanced-r1";
-    balanced.family = EngineFamily::balanced;
-    balanced.format = "htdemucs-f32";
-    balanced.files.push_back({ "separator", kBalancedFile, 0 /*bytes resolved at install*/, "offline" });
-    balanced.total_bytes = kBalancedBytes;
-    balanced.rate = 44100;
-    balanced.channels = 2;
-    balanced.labels = { "vocals", "drums", "bass", "other" };
-    balanced.modes = { 2, 4 };
-    // Permitted distribution position: Balanced/HTDemucs code is MIT; weight
-    // redistribution remains under review (research.md §2), recorded in NOTICES.
-    balanced.clearance_record = "balanced-notices";
-    balanced.download_reference = "local"; // offline source (no network fetch)
-    balanced.permission_note = "see Packaging/NOTICES.md (demucs weight rights)";
-    c.add(balanced);
+    for (auto& m : demucs_models()) {
+        ModelEntry e;
+        e.id = m.key;
+        e.version = std::string(m.key) + "-r1";
+        e.family = m.family;
+        e.format = "demucs-ggml-f16";
+        for (std::size_t i = 0; i < m.files.size(); ++i)
+            e.files.push_back({m.specialists() ? m.parts[i] : "separator", m.files[i].name, m.files[i].bytes, m.files[i].sha256});
+        e.total_bytes = m.bytes();
+        e.rate = kModelRate;
+        e.channels = 2;
+        e.labels.assign(m.parts.begin(), m.parts.end());
+        e.modes = {2, static_cast<int>(m.parts.size())};
+        // Fetched from the public source only when the user asks. The rights to
+        // the weights are unclear, and the app says so first (Packaging/NOTICES.md).
+        e.clearance_record = "demucs-notices";
+        e.download_reference = demucs_source();
+        e.permission_note = "see Packaging/NOTICES.md (demucs weight rights)";
+        c.add(std::move(e));
+    }
     add_stem_fission_entries(c);
     catalog_ = c;
-    set_mode(4);
     if (review_.model_key.empty()) review_.model_key = kBalancedKey;
+    set_mode(4);
 }
 
-std::string AppController::ensure_balanced_available() {
-    std::error_code ec;
-    // The model_root is the verified, read-only root containing demucs.ggml.
-    std::filesystem::path root(paths_.model_root);
-    if (root.empty() || !has_file(root / kBalancedFile)) {
-        return std::string("The Balanced model (") + kBalancedFile + ") was not found.";
-    }
-    if (!balanced_install_.is_active()) {
-        // Full offline state chain (constitution IV / FR-006): deferral transfers
-        // zero models; here we activate the already-verified local artifact.
-        balanced_install_ = install::verify_ok(
-            install::begin_verify(install::begin_download(
-                install::request(install::mark_available(Installation{}, "balanced-notices")),
-                (paths_.scratch_dir / "balanced_staging").string())),
-            VerifiedFileSet{ "balanced-r1", { {kBalancedFile, "offline"} } });
-    }
-    return "";
+std::string AppController::ensure_balanced_available() const {
+    if (balanced_installed()) return "";
+    return std::string("The Balanced model (") + kBalancedFile + ") was not found.";
 }
 
-bool AppController::balanced_installed() const {
-    return balanced_install_.is_active();
-}
+bool AppController::balanced_installed() const { return has_file(demucs_dir(kBalancedKey) / kBalancedFile); }
 
-std::string AppController::install_balanced() {
-    // Offline setup: activates the already-verified local artifact. The full
-    // state chain runs in ensure_balanced_available (idempotent); no download.
-    return ensure_balanced_available();
+std::filesystem::path AppController::demucs_dir(const std::string& id) const {
+    const auto own = demucs_.root() / id;
+    // Balanced may also come with the app, or sit in the source tree.
+    if (id != kBalancedKey) return own;
+    const std::filesystem::path shipped(paths_.model_root);
+    const bool downloaded = !demucs_.root().empty() && has_file(own / kBalancedFile);
+    return downloaded && !has_file(shipped / kBalancedFile) ? own : shipped;
 }
 
 SetupModel AppController::setup_model() const {
@@ -238,48 +227,55 @@ SetupModel AppController::setup_model() const {
         s.version = e->version;
         if (e->total_bytes) s.download_bytes = e->total_bytes;
         s.modes = e->modes;
-        s.parts_text = "2 or 4 parts";
+        s.parts_text = "2 or " + std::to_string(e->modes.back()) + " parts";
         m.models.push_back(std::move(s));
         return &m.models.back();
     };
-    if (auto* b = add(kBalancedKey, kBalancedName)) {
-        b->install_offered = true; // activates the copy on this Mac
-        b->installed = balanced_install_.is_active();
-        b->status = b->installed ? "Installed" : "Not installed";
-    }
-    for (const char* id : {kSmallKey, kLargeKey})
-        if (auto* e = add(id, model_name(id).c_str())) {
-            e->guided_setup = true;
+    for (auto& id : catalog_.ids())
+        if (auto* e = add(id.c_str(), model_name(id).c_str())) {
+            e->uses_python = !find_demucs_model(id);
+            e->install_offered = !e->uses_python; // needs nothing but the file
             e->installed = model_installed(id);
+            e->removable = model_removable(id);
             e->setting_up = setting_up() && setup_model_id() == id;
-            e->status = e->installed ? "Installed" : e->setting_up ? "Setting up" : "Not set up";
+            e->status = e->installed ? "Installed" : e->setting_up ? (e->uses_python ? "Setting up" : "Downloading")
+                      : e->uses_python ? "Not set up" : "Not installed";
         }
     m.initial_choice = setup_deferred_ ? SetupDecision::later : SetupDecision::install;
     m.completed = setup_deferred_ || balanced_installed();
     return m;
 }
 
-// ---- Stem Fission setup ------------------------------------------------------
+// ---- model setup -------------------------------------------------------------
 
 std::string AppController::model_name(const std::string& id) {
+    if (const auto* m = find_demucs_model(id)) return m->name;
     if (id == kSmallKey) return "Stem Fission Small";
     if (id == kLargeKey) return "Stem Fission Large";
-    return kBalancedName;
+    return id;
 }
 
 bool AppController::model_installed(const std::string& id) const {
     if (id == kBalancedKey) return balanced_installed();
+    if (const auto* m = find_demucs_model(id)) return demucs_.installed(*m);
     const ModelEntry* e = catalog_.find_id(id);
     return e && !paths_.stem_fission_dir.empty() && setup_.installed(*e);
+}
+
+bool AppController::model_removable(const std::string& id) const {
+    if (!model_installed(id)) return false;
+    return !find_demucs_model(id) || demucs_dir(id) == demucs_.root() / id;
 }
 
 bool AppController::select_model(const std::string& id) {
     if (!model_installed(id)) return false;
     review_.model_key = id;
+    set_mode(review_.mode); // four parts become six, or back
     return true;
 }
 
 SetupPlan AppController::model_plan(const std::string& id) const {
+    if (const auto* m = find_demucs_model(id)) return demucs_.plan(*m, detect_host(demucs_.root()));
     const ModelEntry* e = catalog_.find_id(id);
     return e ? setup_.plan(*e, detect_host(setup_.root())) : SetupPlan{};
 }
@@ -296,6 +292,7 @@ SetupProgress AppController::setup_progress() const {
 
 void AppController::start_model_setup(const std::string& id) {
     const ModelEntry* e = catalog_.find_id(id);
+    const DemucsModel* demucs = find_demucs_model(id);
     if (!e || setting_up()) return;
     if (setup_thread_.joinable()) setup_thread_.join();
     cancel_setup_.store(false);
@@ -303,20 +300,22 @@ void AppController::start_model_setup(const std::string& id) {
         std::lock_guard<std::mutex> lock(state_mutex_);
         setup_id_ = id;
         setup_progress_ = {};
+        if (demucs) setup_progress_ = {SetupStep::model, 0, demucs->bytes(), true};
     }
     setting_up_.store(true);
-    setup_thread_ = std::thread([this, id, entry = *e] {
+    setup_thread_ = std::thread([this, id, entry = *e, demucs] {
         SetupResult r;
         try {
-            r = setup_.install(entry, detect_host(setup_.root()),
-                [this](const SetupProgress& p) {
-                    {
-                        std::lock_guard<std::mutex> lock(state_mutex_);
-                        setup_progress_ = p;
-                    }
-                    if (on_setup_progress) on_setup_progress(p);
-                },
-                [this] { return cancel_setup_.load(); });
+            const auto progress = [this](const SetupProgress& p) {
+                {
+                    std::lock_guard<std::mutex> lock(state_mutex_);
+                    setup_progress_ = p;
+                }
+                if (on_setup_progress) on_setup_progress(p);
+            };
+            const auto stop = [this] { return cancel_setup_.load(); };
+            r = demucs ? demucs_.install(*demucs, detect_host(demucs_.root()), progress, stop)
+                       : setup_.install(entry, detect_host(setup_.root()), progress, stop);
         } catch (const std::exception&) {
             r = {};
             r.message = "Setup failed: not enough memory or disk space.";
@@ -328,11 +327,18 @@ void AppController::start_model_setup(const std::string& id) {
 
 std::string AppController::remove_model(const std::string& id) {
     const ModelEntry* e = catalog_.find_id(id);
-    if (!e || id == kBalancedKey) return "This model cannot be removed here.";
+    if (!e || !model_removable(id)) return "This model cannot be removed here.";
     if (setting_up()) return "Wait for the running setup to finish first.";
     if (separating()) return "Wait for the running separation to finish first.";
-    const auto err = setup_.remove(*e);
-    if (review_.model_key == id) review_.model_key = kBalancedKey;
+    const auto* demucs = find_demucs_model(id);
+    const auto err = demucs ? demucs_.remove(*demucs) : setup_.remove(*e);
+    if (review_.model_key == id && !model_installed(id)) {
+        review_.model_key = kBalancedKey; // shown as missing if it is
+        const auto ids = catalog_.ids();
+        const auto other = std::find_if(ids.begin(), ids.end(), [this](auto& i) { return model_installed(i); });
+        if (other != ids.end()) review_.model_key = *other;
+        set_mode(review_.mode);
+    }
     return err;
 }
 
@@ -456,9 +462,12 @@ void AppController::clear_recording() {
 }
 
 void AppController::set_mode(int parts) {
-    review_.mode = parts == 2 ? 2 : 4;
-    if (parts == 2) review_.expected_parts = {"vocals", "accompaniment"};
-    else review_.expected_parts.assign(std::begin(kPartOrder), std::end(kPartOrder));
+    const ModelEntry* e = catalog_.find_id(review_.model_key);
+    review_.mode = parts == 2 ? 2 : e ? e->modes.back() : 4;
+    if (parts == 2) { review_.expected_parts = {"vocals", "accompaniment"}; return; }
+    review_.expected_parts.clear();
+    for (const char* part : kPartOrder)
+        if (e && std::find(e->labels.begin(), e->labels.end(), part) != e->labels.end()) review_.expected_parts.push_back(part);
 }
 
 // ---- separation --------------------------------------------------------------
@@ -504,7 +513,7 @@ int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores) {
 }
 
 ComputeDevice AppController::job_device() const {
-    const ModelEntry* e = review_.model_key == kBalancedKey ? nullptr : catalog_.find_id(review_.model_key);
+    const ModelEntry* e = find_demucs_model(review_.model_key) ? nullptr : catalog_.find_id(review_.model_key);
     if (!e) return device_;
     if (!setup_.gpu_works(*e)) return ComputeDevice::cpu;
 #if defined(__APPLE__)
@@ -532,18 +541,18 @@ void AppController::start_separation() {
     SeparationRequest& req = job.request;
     req.worker_path = paths_.worker_path;
     req.work_dir = out->dir.string();
-    req.model_root = paths_.model_root;
     req.job_id = "app-" + std::to_string(job_seq_);
     req.input = "input.f32";
     req.model_key = review_.model_key;
-    req.revision = "balanced-r1";
-    req.mode = 4; // the engine always makes four; two parts are combined here
+    const ModelEntry* e = catalog_.find_id(req.model_key);
+    req.revision = e ? e->version : "";
+    req.mode = e ? e->modes.back() : 4; // the engine always makes every part; two parts are combined here
     req.threads = windows_at_once(detect_host(paths_.scratch_dir).memory_bytes, std::thread::hardware_concurrency());
     req.shift_frames = 0;
     req.device = job_device();
-    if (req.model_key != kBalancedKey) {
-        const ModelEntry* e = catalog_.find_id(req.model_key);
-        req.revision = e ? e->version : "";
+    if (find_demucs_model(req.model_key)) {
+        req.model_root = path_utf8(demucs_dir(req.model_key));
+    } else {
         // PyTorch uses these only when it runs on the processor.
         req.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
         if (e) {
@@ -630,11 +639,11 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
         [&](const std::string& stage, std::uint64_t done, std::uint64_t total) { report(stage, done, total); },
         [&]() { return cancel_.load(std::memory_order_relaxed); });
     std::filesystem::remove(work / req.input, ec);
-    if (res.status == SeparationStatus::failed && req.model_key != kBalancedKey) {
+    if (res.status == SeparationStatus::failed) {
         if (res.code == FailureCode::resource_limit)
             res.message = "This computer ran out of memory. Close other apps, or choose a smaller model.";
-        else if (res.code == FailureCode::model_invalid)
-            res.message = "Part of " + out.model_name + " is missing. Remove it in the model list, then set it up again.";
+        else if (res.code == FailureCode::model_invalid && model_removable(req.model_key))
+            res.message = "Part of " + out.model_name + " is missing or damaged. Remove it in the model list, then get it again.";
     }
     if (res.status != SeparationStatus::complete || !res.stems) return res;
     out.device = res.device;

@@ -1,5 +1,5 @@
-// stem_fission_dialog.cpp - requirements, guided setup and removal.
-#include "App/ui/stem_fission_dialog.h"
+// model_dialog.cpp - requirements, download or guided setup, and removal.
+#include "App/ui/model_dialog.h"
 
 #include "App/models.h"
 
@@ -10,6 +10,7 @@ constexpr int kWidth = 660, kPad = 32, kGap = 16;
 } // namespace
 
 int setup_percent(const SetupProgress& p) {
+    if (p.weights_only) return p.total ? static_cast<int>(100 * std::min(p.done, p.total) / p.total) : 0;
     const auto part = [&](int from, int to) {
         return p.total ? from + static_cast<int>((to - from) * std::min(p.done, p.total) / p.total) : from;
     };
@@ -23,7 +24,7 @@ int setup_percent(const SetupProgress& p) {
 }
 
 // One requirement: a mark, its name and what this computer has.
-class StemFissionDialog::CheckRow final : public juce::Component {
+class ModelDialog::CheckRow final : public juce::Component {
 public:
     explicit CheckRow(const SetupCheck& c)
         : state_(c.state), label_(bold_font(16), col::cream),
@@ -50,7 +51,7 @@ private:
     TextBlock label_, text_;
 };
 
-StemFissionDialog::StemFissionDialog()
+ModelDialog::ModelDialog()
     : heading_(display_font(28), col::cream, 1.25f), text_(body_font(16), col::mute, 1.4f),
       problem_(body_font(16), col::alert, 1.4f), details_(body_font(13), col::mute, 1.35f),
       step_(bold_font(17), col::cream), footer_(body_font(14), col::mute, 1.35f),
@@ -87,9 +88,9 @@ StemFissionDialog::StemFissionDialog()
     setVisible(false);
 }
 
-StemFissionDialog::~StemFissionDialog() = default;
+ModelDialog::~ModelDialog() = default;
 
-void StemFissionDialog::open(View v, const juce::String& heading, const juce::String& text) {
+void ModelDialog::open(View v, const juce::String& heading, const juce::String& text) {
     const bool was_open = view_ != View::hidden;
     view_ = v;
     setTitle(heading);
@@ -109,26 +110,22 @@ void StemFissionDialog::open(View v, const juce::String& heading, const juce::St
     if (!was_open && isShowing()) grabKeyboardFocus();
 }
 
-void StemFissionDialog::show_requirements(const juce::String& model, const SetupPlan& plan, bool large) {
-    open(View::requirements, "Set up " + model,
-         u8(large ? "Meta’s newer splitting model, in its largest and slowest version. "
-                  : "Meta’s newer splitting model, in its smaller and faster version. ")
-             + "It runs on Python, which Balanced doesn" + u8("’") + "t need. The app gets everything for you.");
+void ModelDialog::show_requirements(const juce::String& model, const SetupPlan& plan) {
+    open(View::requirements, (plan.weights_only ? "Download " : "Set up ") + model, u8(plan.about));
     for (auto& c : plan.checks) {
         addAndMakeVisible(rows_.add(new CheckRow(c)));
         if (!c.link.empty()) { link_ = u8(c.link); get_.setVisible(true); }
     }
-    footer_.set_text(u8("After setup it works without internet. Everything stays in one folder, and you can remove it "
-                        "from the model list. Free to use under the MIT licence, by Meta and PupuM2D."));
+    footer_.set_text(u8(plan.footer));
     footer_.setVisible(true);
-    primary_.setButtonText("Download and set up");
+    primary_.setButtonText(plan.weights_only ? "Download" : "Download and set up");
     primary_.setEnabled(plan.can_install);
     secondary_.setButtonText(plan.can_install ? "Not now" : "Close");
     resized();
 }
 
-void StemFissionDialog::show_running(const juce::String& model, const SetupProgress& p) {
-    open(View::running, "Setting up " + model,
+void ModelDialog::show_running(const juce::String& model, const SetupProgress& p) {
+    open(View::running, (p.weights_only ? "Downloading " : "Setting up ") + model,
          u8("You can hide this and keep using the app. If you stop, the next try continues the model download where it left off."));
     step_.setVisible(true);
     bar_.setVisible(true);
@@ -138,7 +135,7 @@ void StemFissionDialog::show_running(const juce::String& model, const SetupProgr
     resized();
 }
 
-void StemFissionDialog::set_progress(const SetupProgress& p) {
+void ModelDialog::set_progress(const SetupProgress& p) {
     if (view_ != View::running || !secondary_.isEnabled()) return;
     juce::String s;
     switch (p.step) {
@@ -156,13 +153,13 @@ void StemFissionDialog::set_progress(const SetupProgress& p) {
     bar_.set_percent(setup_percent(p));
 }
 
-void StemFissionDialog::set_stopping() {
+void ModelDialog::set_stopping() {
     if (view_ != View::running) return;
     secondary_.setEnabled(false);
     step_.set_text(u8("Stopping…"));
 }
 
-void StemFissionDialog::show_failed(const juce::String& model, const SetupResult& r) {
+void ModelDialog::show_failed(const juce::String& model, const SetupResult& r) {
     open(View::failed, model + u8(" isn’t ready"), {});
     problem_.set_icon(Icon::warning);
     problem_.set_text(u8(r.message));
@@ -177,14 +174,14 @@ void StemFissionDialog::show_failed(const juce::String& model, const SetupResult
     resized();
 }
 
-void StemFissionDialog::show_ready(const juce::String& model) {
+void ModelDialog::show_ready(const juce::String& model) {
     open(View::ready, model + " is ready", "It works without internet from now on. You can switch models any time.");
     primary_.setButtonText("Use it");
     secondary_.setButtonText("Close");
     resized();
 }
 
-void StemFissionDialog::show_remove(const juce::String& model, std::uint64_t bytes) {
+void ModelDialog::show_remove(const juce::String& model, std::uint64_t bytes) {
     open(View::remove, "Remove " + model + "?",
          "This frees at least " + u8(size_text(bytes)) + ". Your recordings and stems stay. To use the model again, you would download it again.");
     primary_.setButtonText("Remove");
@@ -192,24 +189,24 @@ void StemFissionDialog::show_remove(const juce::String& model, std::uint64_t byt
     resized();
 }
 
-void StemFissionDialog::close() {
+void ModelDialog::close() {
     if (view_ == View::hidden) return;
     view_ = View::hidden;
     setVisible(false);
     if (on_closed) on_closed();
 }
 
-bool StemFissionDialog::keyPressed(const juce::KeyPress& k) {
+bool ModelDialog::keyPressed(const juce::KeyPress& k) {
     if (k != juce::KeyPress::escapeKey) return false;
     close();
     return true;
 }
 
-std::unique_ptr<juce::AccessibilityHandler> StemFissionDialog::createAccessibilityHandler() {
+std::unique_ptr<juce::AccessibilityHandler> ModelDialog::createAccessibilityHandler() {
     return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::dialogWindow);
 }
 
-void StemFissionDialog::paint(juce::Graphics& g) {
+void ModelDialog::paint(juce::Graphics& g) {
     g.fillAll(juce::Colours::black.withAlpha(0.6f));
     g.setColour(col::panel);
     g.fillRoundedRectangle(panel_.toFloat(), 22.0f);
@@ -217,7 +214,7 @@ void StemFissionDialog::paint(juce::Graphics& g) {
     g.drawRoundedRectangle(panel_.toFloat().reduced(1.0f), 21.0f, 2.0f);
 }
 
-void StemFissionDialog::resized() {
+void ModelDialog::resized() {
     if (getWidth() == 0 || view_ == View::hidden) return;
     const int w = juce::jmin(kWidth, getWidth() - 48) - 2 * kPad;
 

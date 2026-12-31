@@ -22,7 +22,7 @@ juce::String stage_text(const ImportProgress& p) {
 } // namespace
 
 MainContent::MainContent(AppController& ctrl)
-    : ctrl_(ctrl), first_run_(u8(ctrl.paths().user_model_dir.string())),
+    : ctrl_(ctrl), first_run_(u8((ctrl.paths().models_dir / "balanced").string())),
       youtube_setup_(u8(ctrl.paths().youtube_dir.string())), stems_(ctrl) {
     for (auto s : kScreens)
         addChildComponent(component(s));
@@ -32,8 +32,9 @@ MainContent::MainContent(AppController& ctrl)
     if (gpu_available_) ctrl_.set_device(ComputeDevice::gpu);
 
     // ---- first run
+    first_run_.on_download = [this] { open_model("balanced"); };
     first_run_.on_check = [this] {
-        const auto err = ctrl_.install_balanced();
+        const auto err = ctrl_.ensure_balanced_available();
         first_run_.set_message(err.empty() ? juce::String() : u8(err));
         if (err.empty()) show(AppScreen::setup);
     };
@@ -44,7 +45,6 @@ MainContent::MainContent(AppController& ctrl)
     setup_.on_cancel_import = [this] { ctrl_.cancel_import(); };
     setup_.on_separate = [this] { begin_separation(); };
     setup_.on_back = [this] { show(AppScreen::stems); };
-    setup_.on_get_model = [this] { first_run_.set_message({}); show(AppScreen::first_run); };
     setup_.on_model = [this](const std::string& id) { open_model(id); };
     setup_.on_remove_model = [this](const std::string& id) {
         dialog_model_ = id;
@@ -70,10 +70,10 @@ MainContent::MainContent(AppController& ctrl)
     };
     setup_.on_folder = [this](const juce::String& f) { ctrl_.set_destination(f.toStdString()); refresh_setup(); };
 
-    // ---- Stem Fission popup
+    // ---- model popup
     dialog_.on_install = [this] {
         ctrl_.start_model_setup(dialog_model_);
-        dialog_.show_running(u8(AppController::model_name(dialog_model_)), {});
+        dialog_.show_running(u8(AppController::model_name(dialog_model_)), ctrl_.setup_progress());
         refresh_setup();
     };
     dialog_.on_stop = [this] { dialog_.set_stopping(); ctrl_.cancel_model_setup(); };
@@ -84,7 +84,10 @@ MainContent::MainContent(AppController& ctrl)
     };
     dialog_.on_closed = [this] {
         setup_.setEnabled(true);
-        if (screen_ == AppScreen::setup) refresh_setup();
+        first_run_.setEnabled(true);
+        // Once a model is there or on its way, the first screen has done its job.
+        if (screen_ == AppScreen::first_run && (ctrl_.setting_up() || any_model())) show(AppScreen::setup);
+        else if (screen_ == AppScreen::setup) refresh_setup();
     };
 
     // ---- job
@@ -157,11 +160,14 @@ MainContent::MainContent(AppController& ctrl)
         juce::MessageManager::callAsync([self, o] { if (self) self->export_ended(o); });
     };
 
-    ctrl_.install_balanced(); // activates a model that is already on this Mac
-    bool any = ctrl_.balanced_installed();
-    if (!any)
-        for (auto& id : ctrl_.catalog().ids()) any = any || ctrl_.select_model(id);
-    show(any ? AppScreen::setup : AppScreen::first_run);
+    show(any_model() ? AppScreen::setup : AppScreen::first_run);
+}
+
+bool MainContent::any_model() {
+    if (ctrl_.model_installed(ctrl_.selected_model())) return true;
+    for (auto& id : ctrl_.catalog().ids())
+        if (ctrl_.select_model(id)) return true;
+    return false;
 }
 
 MainContent::~MainContent() {
@@ -210,24 +216,26 @@ void MainContent::open_model(const std::string& id) {
     const auto name = u8(AppController::model_name(id));
     notice_ = {};
     setup_.setEnabled(false); // keeps the keyboard and screen readers in the popup
+    first_run_.setEnabled(false);
     if (ctrl_.setting_up()) { // one at a time: show the one that runs
         dialog_model_ = ctrl_.setup_model_id();
         dialog_.show_running(u8(AppController::model_name(dialog_model_)), ctrl_.setup_progress());
         return;
     }
     dialog_model_ = id;
-    dialog_.show_requirements(name, ctrl_.model_plan(id), id == "stem-fission-v1-large");
+    dialog_.show_requirements(name, ctrl_.model_plan(id));
 }
 
 void MainContent::setup_done(const std::string& id, const SetupResult& r) {
     const auto name = u8(AppController::model_name(id));
-    if (dialog_.view() == ui::StemFissionDialog::View::running) {
+    if (dialog_.view() == ui::ModelDialog::View::running) {
         if (r.ok) dialog_.show_ready(name);
         else if (r.cancelled) dialog_.close();
         else dialog_.show_failed(name, r);
     } else {
         notice_ = r.ok ? name + " is ready to use." : r.cancelled ? juce::String() : name + ": " + u8(r.message);
     }
+    if (r.ok) any_model(); // the first one is chosen without asking
     if (screen_ == AppScreen::setup) refresh_setup();
 }
 

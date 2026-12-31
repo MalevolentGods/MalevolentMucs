@@ -36,7 +36,7 @@ origin as Meta's Demucs `hybrid_transformer` files:
 
 MIT code is distinct from weight rights. The ggml conversion artifact is declared
 MIT by its converter, but the underlying Meta Demucs weight rights are not
-independently confirmed by us. The decision-gate (2026-12-29) approved *pursuit*
-of model distribution; **bundling or offering a download in the app remains
-BLOCKED** until upstream weight redistribution permission is documented. This
-file is present for **local working/development on this machine** as directed.
+independently confirmed by us. The app does not bundle or host the weights. It can
+download them from the address above after the user has seen that the terms are
+unclear. **A public release with that download remains BLOCKED** until the rights are
+documented. All four Demucs models and their terms: `demucs_manifest.md`.

@@ -1,7 +1,7 @@
-// stem_fission_dialog.h - popup that explains what Stem Fission needs, sets it
-// up after the user agrees, and removes it again (FR-006, FR-016).
-#ifndef MM_APP_UI_STEM_FISSION_DIALOG_H
-#define MM_APP_UI_STEM_FISSION_DIALOG_H
+// model_dialog.h - popup that explains what a model is and needs, gets it after
+// the user agrees, and removes it again (FR-006, FR-016).
+#ifndef MM_APP_UI_MODEL_DIALOG_H
+#define MM_APP_UI_MODEL_DIALOG_H
 
 #include "App/ui/widgets.h"
 #include "Models/stem_fission_setup.h"
@@ -11,14 +11,14 @@ namespace mm::ui {
 // Whole setup, 0 to 100. The model download takes most of the time.
 int setup_percent(const SetupProgress& p);
 
-class StemFissionDialog final : public juce::Component {
+class ModelDialog final : public juce::Component {
 public:
     enum class View { hidden, requirements, running, failed, ready, remove };
 
-    StemFissionDialog();
-    ~StemFissionDialog() override;
+    ModelDialog();
+    ~ModelDialog() override;
 
-    void show_requirements(const juce::String& model, const SetupPlan& plan, bool large);
+    void show_requirements(const juce::String& model, const SetupPlan& plan);
     void show_running(const juce::String& model, const SetupProgress& p);
     void set_progress(const SetupProgress& p); // only while running
     void set_stopping();
@@ -50,4 +50,4 @@ private:
 
 } // namespace mm::ui
 
-#endif // MM_APP_UI_STEM_FISSION_DIALOG_H
+#endif // MM_APP_UI_MODEL_DIALOG_H

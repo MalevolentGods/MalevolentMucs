@@ -7,7 +7,7 @@
 #include "App/app_controller.h"
 #include "App/ui/panel_screens.h"
 #include "App/ui/setup_screen.h"
-#include "App/ui/stem_fission_dialog.h"
+#include "App/ui/model_dialog.h"
 #include "App/ui/stems_screen.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -45,6 +45,7 @@ private:
     juce::Component& component(AppScreen s);
     bool busy() const { return ctrl_.separating() || ctrl_.exporting(); }
     void refresh_setup();
+    bool any_model(); // whether one is installed; chooses it if the current one is not
     void open_model(const std::string& id);
     void setup_done(const std::string& id, const SetupResult& r);
     void choose_file();
@@ -65,7 +66,7 @@ private:
     ui::StemsScreen stems_;
     ui::ExportedScreen exported_;
     ui::CloseScreen closing_;
-    ui::StemFissionDialog dialog_;
+    ui::ModelDialog dialog_;
     std::string dialog_model_;
 
     AppScreen before_closing_ = AppScreen::setup;
