@@ -44,6 +44,7 @@ struct HostSystem {
     std::uint64_t free_disk_bytes = 0;
     bool has_vc_runtime = true;       // Windows: PyTorch needs Microsoft's Visual C++ runtime
     std::vector<GpuCard> gpus;        // Windows only
+    std::uint64_t available_memory_bytes = 0; // free right now, Windows only; 0 when unknown
 };
 // free space is measured where `root` is or will be.
 HostSystem detect_host(const std::filesystem::path& root);

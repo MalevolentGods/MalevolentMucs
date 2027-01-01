@@ -44,9 +44,11 @@ another system and run them on Windows, as was done for the first build.
   `std::string` paths therefore hold UTF-8, as on macOS.
 - The YouTube tools are downloaded with WinHTTP instead of libcurl.
 - Balanced runs on the CPU, several windows of the recording at the same time: half
-  the logical cores, one window per 4 GB of memory, at most eight. On a Ryzen 7
-  7800X3D that takes 0.63 times the recording's length and 14 GB; one window at a
-  time takes 3 times its length and 2.3 GB. The result is the same, bit for bit.
+  the logical cores, one window for each 4 GB of memory above the first 8 GB, no more
+  than fit in the memory that is free, at most eight and at least one. So 8 or 12 GB
+  of memory gives one window, 16 GB two, 32 GB six. A window takes about 2 GB. On a
+  Ryzen 7 7800X3D eight windows take 0.63 times the recording's length and 15 GB,
+  four 1.2 times and 8 GB, two 1.7 times and 4 GB, one 3 times and 2 GB. The result is the same, bit for bit.
   Fast takes 0.41 times the length, Extended 0.63 and High quality 2.4, each with
   14 to 16 GB at eight windows.
 - Stem Fission uses an NVIDIA card when the check during setup finds one that works,

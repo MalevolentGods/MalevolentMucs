@@ -22,10 +22,16 @@ using namespace mm;
 namespace fs = std::filesystem;
 
 int main() {
-    // ---- windows split at once: memory, then cores, then eight --------------
+    // ---- windows split at once: memory, free memory, cores, eight -----------
     constexpr std::uint64_t GiB = 1ull << 30;
-    CHECK(AppController::windows_at_once(8 * GiB, 16) == 2);
-    CHECK(AppController::windows_at_once(16 * GiB, 4) == 2);
+    CHECK(AppController::windows_at_once(8 * GiB, 16) == 1);
+    CHECK(AppController::windows_at_once(16 * GiB, 16) == 2);
+    CHECK(AppController::windows_at_once(16 * GiB - GiB / 5, 16) == 2); // as a PC reports it
+    CHECK(AppController::windows_at_once(32 * GiB - GiB / 5, 16) == 6);
+    CHECK(AppController::windows_at_once(64 * GiB, 4) == 2);
+    CHECK(AppController::windows_at_once(64 * GiB, 16, 40 * GiB) == 8);
+    CHECK(AppController::windows_at_once(64 * GiB, 16, 9 * GiB) == 3);
+    CHECK(AppController::windows_at_once(16 * GiB, 16, GiB) == 1);
     CHECK(AppController::windows_at_once(64 * GiB, 16) == 8);
     CHECK(AppController::windows_at_once(256 * GiB, 64) == 8);
     CHECK(AppController::windows_at_once(0, 0) == 1);

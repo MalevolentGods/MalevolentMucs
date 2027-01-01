@@ -193,8 +193,9 @@ public:
     // Where the chosen model will run: the CPU too when setup found that this
     // computer's GPU cannot run it.
     ComputeDevice job_device() const;
-    // How many windows of a recording Balanced splits at the same time on the CPU.
-    static int windows_at_once(std::uint64_t memory_bytes, unsigned cores);
+    // How many windows of a recording a Demucs model splits at the same time on the
+    // CPU. 0 for a memory size means that it is unknown.
+    static int windows_at_once(std::uint64_t memory_bytes, unsigned cores, std::uint64_t available_bytes = 0);
 
     // ---- separation ----------------------------------------------------------
     void start_separation();

@@ -70,7 +70,10 @@ HostSystem detect_host(const fs::path& root) {
     h.supported_cpu = si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64;
     MEMORYSTATUSEX ms{};
     ms.dwLength = sizeof ms;
-    if (::GlobalMemoryStatusEx(&ms)) h.memory_bytes = ms.ullTotalPhys;
+    if (::GlobalMemoryStatusEx(&ms)) {
+        h.memory_bytes = ms.ullTotalPhys;
+        h.available_memory_bytes = ms.ullAvailPhys;
+    }
     wchar_t build[16] = {};
     DWORD bytes = sizeof build;
     if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber",
