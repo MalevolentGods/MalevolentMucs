@@ -11,7 +11,7 @@ Pushing a version tag such as `v0.2.0` makes a release, in the same way as Star 
 
 | File | For |
 |------|-----|
-| `MalevolentMucs-<tag>-Windows-x64-Setup.exe` | Windows installer, for the current user, no administrator needed |
+| `MalevolentMucs-<tag>-Windows-x64-Setup.exe` | Windows installer: for everyone in Program Files (the default, asks for an administrator), or only for the current user |
 | `MalevolentMucs-<tag>-Windows-x64-Portable.zip` | Windows without installing, and the source of the launcher package |
 | `MalevolentMucs-<tag>-macOS-arm64.dmg` | Macs with Apple silicon, and the source of the launcher package |
 | `mg-malevolent-mucs-<tag>-*.zip`, `mg-release.json` | MG Launcher |

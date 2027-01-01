@@ -1,6 +1,6 @@
 ; The Windows installer. build_support/release.py compiles it.
-; It installs for the current user, so it needs no administrator. Uninstalling keeps
-; the downloaded models in %LOCALAPPDATA%\Malevolent Mucs.
+; It offers everyone on the PC (Program Files, asks for an administrator) or only the
+; current user (their AppData folder). Uninstalling keeps the downloaded models in %LOCALAPPDATA%\Malevolent Mucs.
 [Setup]
 AppId=org.malevolentmucs.app
 AppName=Malevolent Mucs
@@ -8,9 +8,10 @@ AppVersion={#AppVersion}
 AppPublisher=Malevolent Mucs
 AppPublisherURL={#SourceUrl}
 VersionInfoVersion={#NumericVersion}
-DefaultDirName={localappdata}\Programs\Malevolent Mucs
+DefaultDirName={autopf}\Malevolent Mucs
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
+PrivilegesRequiredOverridesAllowed=dialog commandline
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Older ones ignore the UTF-8 setting in cmake/windows/mucs.manifest. GitHub tests on Server 2022.

@@ -194,7 +194,17 @@ def windows_package(payload, work, prefix, version, source_url):
         f"/DSourceUrl={source_url}", f"/DPayload={payload}", f"/O{work}", f"/F{setup.stem}",
         ROOT / "build_support/windows.iss")
     installed = work / "installed"
-    run(setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={installed}", timeout=300)
+    # Without an administrator, test the other choice that the installer offers.
+    import ctypes
+    import winreg
+    admin = ctypes.windll.shell32.IsUserAnAdmin()
+    try:
+        winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE if admin else winreg.HKEY_CURRENT_USER,
+                       r"Software\Microsoft\Windows\CurrentVersion\Uninstall\org.malevolentmucs.app_is1").Close()
+        raise ValueError("Uninstall Malevolent Mucs first: testing the installer would replace it")
+    except FileNotFoundError:
+        pass
+    run(setup, "/ALLUSERS" if admin else "/CURRENTUSER", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={installed}", timeout=300)
     try:
         smoke_test(installed, work, version)
     finally:
