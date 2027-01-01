@@ -3,18 +3,19 @@
 #define MM_EXPORT_MIX_RENDER_H
 
 #include "Audio/audition_mix.h"
-#include "Audio/mix_table.h"
 #include "Export/export_util.h"
+#include "Jobs/cancel_flag.h"
 
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mm {
 
 struct MixRenderRequest {
     const AuditionMix* mix = nullptr;
-    std::vector<StemBuffer> stems;      // full-length aligned stem buffers
+    std::vector<std::pair<std::string, std::filesystem::path>> stems; // label, stereo f32 file
     ExportSettings settings;            // format/rate/depth
     FrameCount source_frames = 0;       // original decoded frames N (for length)
     std::filesystem::path output;       // staged mix output path

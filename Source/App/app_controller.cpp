@@ -11,6 +11,8 @@
 #include "Jobs/storage_check.h"
 #include "Models/catalog_sf.h"
 #include "Models/demucs_models.h"
+#include "Models/download.h"
+#include "Models/verify.h"
 #include "Platform/platform.h"
 #include "Platform/process.h"
 
@@ -40,26 +42,15 @@ bool has_file(const std::filesystem::path& p, bool is_dir = false) {
     return std::filesystem::is_regular_file(p, ec);
 }
 
-// Empty when the file can't be read or `cancel` is set.
-std::vector<float> read_f32(const std::filesystem::path& p, CancelFlag cancel = nullptr) {
+// Empty when the file can't be read.
+std::vector<float> read_f32(const std::filesystem::path& p) {
     std::error_code ec;
     const std::uint64_t bytes = std::filesystem::file_size(p, ec);
     std::ifstream f(p, std::ios::binary);
     if (ec || !f) return {};
     std::vector<float> out(static_cast<std::size_t>(bytes / sizeof(float)));
-    for (std::size_t i = 0; i < out.size(); i += kCancelStep) {
-        const std::size_t n = std::min(kCancelStep, out.size() - i);
-        if (is_cancelled(cancel) || !f.read(reinterpret_cast<char*>(&out[i]), static_cast<std::streamsize>(n * sizeof(float)))) return {};
-    }
+    if (!f.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size() * sizeof(float)))) return {};
     return out;
-}
-
-bool write_f32(const std::filesystem::path& p, const std::vector<float>& samples) {
-    std::ofstream f(p, std::ios::binary | std::ios::trunc);
-    if (!f) return false;
-    f.write(reinterpret_cast<const char*>(samples.data()),
-            static_cast<std::streamsize>(samples.size() * sizeof(float)));
-    return f.good();
 }
 
 // Removes the staging folder unless the export was published, and then the note
@@ -140,37 +131,6 @@ std::string publish_unique(StagedExport& staging, const std::filesystem::path& d
     return "";
 }
 
-// Interleaved stereo view of a recording.
-std::vector<float> stereo_samples(const Recording& r) {
-    if (r.channels == 2) return r.samples;
-    std::vector<float> out;
-    out.reserve(r.samples.size() * 2);
-    for (float v : r.samples) { out.push_back(v); out.push_back(v); }
-    return out;
-}
-
-// Sum equally long f32 files into `out`.
-bool sum_f32_files(const std::vector<std::filesystem::path>& inputs, const std::filesystem::path& out) {
-    std::vector<std::ifstream> in;
-    for (auto& p : inputs) in.emplace_back(p, std::ios::binary);
-    std::ofstream f(out, std::ios::binary | std::ios::trunc);
-    std::vector<float> sum(65536), part(65536);
-    while (f) {
-        std::streamsize got = 0;
-        std::fill(sum.begin(), sum.end(), 0.0f);
-        for (std::size_t i = 0; i < in.size(); ++i) {
-            in[i].read(reinterpret_cast<char*>(part.data()),
-                       static_cast<std::streamsize>(part.size() * sizeof(float)));
-            if (i > 0 && in[i].gcount() != got) return false;
-            got = in[i].gcount();
-            for (std::size_t k = 0; k < static_cast<std::size_t>(got) / sizeof(float); ++k) sum[k] += part[k];
-        }
-        if (got == 0) return true;
-        f.write(reinterpret_cast<const char*>(sum.data()), got);
-    }
-    return false;
-}
-
 // File names lose their extension. A YouTube title such as "Mr. Blue" has none.
 std::string export_base_name(const std::string& source_name) {
     const std::filesystem::path p(source_name);
@@ -247,18 +207,40 @@ void AppController::setup_catalog() {
 
 std::string AppController::ensure_balanced_available() const {
     if (balanced_installed()) return "";
+    for (const auto& dir : {demucs_.root() / kBalancedKey, std::filesystem::path(paths_.model_root)})
+        if (!dir.empty() && has_file(dir / kBalancedFile))
+            return std::string("This ") + kBalancedFile + " isn’t the Balanced model that the app knows, or it is damaged. Download Balanced to replace it.";
     return std::string("The Balanced model (") + kBalancedFile + ") was not found.";
 }
 
-bool AppController::balanced_installed() const { return has_file(demucs_dir(kBalancedKey) / kBalancedFile); }
+bool AppController::balanced_installed() const { return is_balanced(demucs_dir(kBalancedKey) / kBalancedFile); }
+
+bool AppController::is_balanced(const std::filesystem::path& file) const {
+    std::error_code ec;
+    if (!has_file(file)) return false;
+    CatalogFile known;
+    if (balanced_file_) known = *balanced_file_;
+    else {
+        const auto& f = find_demucs_model(kBalancedKey)->files[0];
+        known = {"separator", f.name, f.bytes, f.sha256};
+    }
+    CheckedFile now{size_of(file), std::filesystem::last_write_time(file, ec), false};
+    if (ec || now.bytes != known.bytes) return false;
+    std::lock_guard<std::mutex> lock(checked_mutex_);
+    const auto it = checked_.find(file);
+    if (it != checked_.end() && it->second.bytes == now.bytes && it->second.changed == now.changed) return it->second.ok;
+    now.ok = matches_catalog(known, file);
+    checked_[file] = now;
+    return now.ok;
+}
 
 std::filesystem::path AppController::demucs_dir(const std::string& id) const {
     const auto own = demucs_.root() / id;
     // Balanced may also come with the app, or sit in the source tree.
     if (id != kBalancedKey) return own;
     const std::filesystem::path shipped(paths_.model_root);
-    const bool downloaded = !demucs_.root().empty() && has_file(own / kBalancedFile);
-    return downloaded && !has_file(shipped / kBalancedFile) ? own : shipped;
+    const bool downloaded = !demucs_.root().empty() && is_balanced(own / kBalancedFile);
+    return downloaded && !is_balanced(shipped / kBalancedFile) ? own : shipped;
 }
 
 SetupModel AppController::setup_model() const {
@@ -269,7 +251,7 @@ SetupModel AppController::setup_model() const {
         SetupModelEntry s;
         s.model_id = e->id;
         s.display_name = name;
-        s.version = e->version;
+        s.version = version_text(e->id, e->version);
         if (e->total_bytes) s.download_bytes = e->total_bytes;
         s.modes = e->modes;
         s.parts_text = "2 or " + std::to_string(e->modes.back()) + " parts";
@@ -418,11 +400,18 @@ std::string AppController::remove_model(const std::string& id) {
 
 std::string AppController::import_local(const std::string& path, bool unlimited) {
     if (separating()) return "A separation is running. Cancel it before importing another file.";
-    return accept_import(mm::import_local_file(path, unlimited), unlimited);
+    return accept_import(mm::import_local_file(path, unlimited, next_import_folder()), unlimited);
 }
 
 void AppController::start_import(const std::string& path, bool unlimited) {
-    run_import([this, path, unlimited] { return mm::import_local_file(path, unlimited, true, &cancel_import_); });
+    run_import([this, path, unlimited, folder = next_import_folder()] {
+        return mm::import_local_file(path, unlimited, folder, &cancel_import_);
+    });
+}
+
+// Named like a job folder, so that remove_stale_jobs() finds it after a crash.
+std::filesystem::path AppController::next_import_folder() {
+    return paths_.scratch_dir / ("job-" + std::to_string(process_id()) + "-import-" + std::to_string(++import_seq_));
 }
 
 void AppController::run_import(std::function<LocalImportResult()> import) {
@@ -443,19 +432,19 @@ void AppController::run_import(std::function<LocalImportResult()> import) {
 
 void AppController::start_youtube_import(const RightsConfirmation& rights, bool unlimited) {
     if (!rights.confirmed()) return; // nothing contacts YouTube without it
-    // Named like a job folder, so that remove_stale_jobs() finds it after a crash.
-    const auto work = paths_.scratch_dir / ("job-" + std::to_string(process_id()) + "-youtube-" + std::to_string(++youtube_seq_));
-    run_import([this, id = rights.video_id(), unlimited, work] {
+    const auto work = next_import_folder(), folder = next_import_folder();
+    run_import([this, id = rights.video_id(), unlimited, work, folder] {
         struct Cleanup {
             const std::filesystem::path& dir;
             ~Cleanup() { std::error_code ec; std::filesystem::remove_all(dir, ec); }
         } cleanup{work};
-        return import_youtube(id, unlimited, work);
+        return import_youtube(id, unlimited, work, folder);
     });
 }
 
 LocalImportResult AppController::import_youtube(const std::string& video_id, bool unlimited,
-                                                const std::filesystem::path& work) {
+                                                const std::filesystem::path& work,
+                                                const std::filesystem::path& folder) {
     LocalImportResult out;
     const auto stop = [&](LocalImportState state, const std::string& reason) {
         out.state = state;
@@ -500,7 +489,7 @@ LocalImportResult AppController::import_youtube(const std::string& video_id, boo
     }
 
     hooks.on_progress({"read", 0, 0});
-    out = mm::import_local_file(audio.file, unlimited, true, &cancel_import_);
+    out = mm::import_local_file(audio.file, unlimited, folder, &cancel_import_);
     out.display_name = audio.title;
     return out;
 }
@@ -512,7 +501,7 @@ std::string AppController::accept_import(LocalImportResult&& res, bool unlimited
     rec->frames = res.decoded_frames.value_or(0);
     rec->rate = res.sample_rate.value_or(0);
     rec->channels = res.channels;
-    rec->samples = std::move(res.samples);
+    rec->audio = std::move(res.audio);
 
     review_.source_name = rec->name;
     review_.decoded_frames = rec->frames;
@@ -551,6 +540,21 @@ AppController::~AppController() {
     cancel_model_setup();
     for (auto* t : {&separation_thread_, &import_thread_, &export_thread_, &setup_thread_})
         if (t->joinable()) t->join();
+}
+
+std::string AppController::no_room(const std::filesystem::path& folder, std::uint64_t bytes, const std::string& purpose) const {
+    std::optional<std::uint64_t> free;
+    if (free_space_) free = free_space_(folder);
+    else {
+        bool known = false;
+        std::uint64_t n = 0;
+        storage_preflight(folder, 0, known, n);
+        if (known) free = n;
+    }
+    constexpr std::uint64_t kSpare = 50'000'000; // for everything small
+    if (!free || *free >= bytes + kSpare) return "";
+    return purpose + " needs about " + size_words(bytes + kSpare) + " of free disk space, and only " + size_words(*free)
+         + " is free. Free some space" + (purpose == "This export" ? " or choose another folder" : "") + ", then try again.";
 }
 
 void AppController::report(const std::string& stage, std::uint64_t done, std::uint64_t total) {
@@ -704,26 +708,35 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     out.rate = rec.rate;
     out.model_name = model_name(req.model_key);
     out.requested_device = req.device;
-    out.original = work / "original.f32";
+    const ModelEntry* entry = catalog_.find_id(req.model_key);
+    if (entry) out.model_version = version_text(entry->id, entry->version);
+    out.recording = job.recording;
+    out.original = rec.audio->file();
 
     // Authoritative timeline -> headerless interleaved stereo f32 at the model
     // rate (contracts/worker.md: audio only by file, HTDemucs at 44.1 kHz).
-    std::vector<float> audio = stereo_samples(rec);
-    bool stored = write_f32(out.original, audio);
     req.rate = kModelRate;
     req.frames = output_length(rec.frames, rec.rate, kModelRate);
-    if (rec.rate != kModelRate) {
-        std::vector<float> converted;
-        if (!resample_stereo(audio, rec.rate, kModelRate, req.frames, converted, fail.message))
-            return fail;
-        audio = std::move(converted);
+
+    // The engine writes every part, and converting one needs room for a second copy.
+    const std::uint64_t part_bytes = std::max<std::uint64_t>(rec.frames, req.frames) * 2 * sizeof(float);
+    fail.message = no_room(work, (static_cast<std::uint64_t>(req.mode) + 1) * part_bytes, "Splitting this recording");
+    if (!fail.message.empty()) return fail;
+
+    const auto write = [&](std::unique_ptr<StereoSource> in, const std::filesystem::path& file) {
+        if (write_f32(*in, file, fail.message, &cancel_)) return true;
+        if (cancel_.load()) {
+            fail.status = SeparationStatus::cancelled;
+            fail.message = "Separation cancelled.";
+        }
+        return false;
+    };
+    // At the model's own rate the engine can read the recording itself.
+    std::filesystem::create_hard_link(out.original, work / req.input, ec);
+    if (rec.rate != kModelRate || ec) {
+        std::filesystem::remove(work / req.input, ec);
+        if (!write(resampled(open_f32(out.original), rec.rate, kModelRate, req.frames), work / req.input)) return fail;
     }
-    stored = stored && write_f32(work / req.input, audio);
-    if (!stored) {
-        fail.message = "Could not store the audio for separation. Check the free disk space.";
-        return fail;
-    }
-    std::vector<float>().swap(audio);
 
     const auto split = [&](const SeparationRequest& with) {
         return run_separation(with,
@@ -772,31 +785,25 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
     for (auto& lf : files) {
         if (cancelled()) return fail;
         if (rec.rate != kModelRate) {
-            std::vector<float> stem;
-            if (!resample_stereo(read_f32(work / lf.second), kModelRate, rec.rate, rec.frames,
-                                 stem, fail.message))
-                return fail;
-            if (!write_f32(work / lf.second, stem)) {
-                fail.message = "Could not store the separated parts. Check the free disk space.";
-                return fail;
-            }
+            const auto converted = work / "converted.f32";
+            if (!write(resampled(open_f32(work / lf.second), kModelRate, rec.rate, rec.frames), converted)) return fail;
+            std::filesystem::rename(converted, work / lf.second, ec);
+            if (ec) { fail.message = "Could not store the separated parts."; return fail; }
         }
         report("check", ++step, steps);
     }
 
     // Two parts: vocals, and the sum of everything else (FR-004).
     if (job.parts == 2) {
-        std::vector<std::filesystem::path> rest;
+        std::vector<std::pair<std::filesystem::path, float>> rest;
         std::pair<std::string, std::string> vocals;
         for (auto& lf : files) {
             if (lf.first == "vocals") vocals = lf;
-            else rest.push_back(work / lf.second);
+            else rest.emplace_back(work / lf.second, 1.0f);
         }
-        if (vocals.first.empty() || rest.empty() || !sum_f32_files(rest, work / "accompaniment.f32")) {
-            fail.message = "Could not combine the accompaniment. Check the free disk space.";
-            return fail;
-        }
-        for (auto& p : rest) std::filesystem::remove(p, ec);
+        if (vocals.first.empty() || rest.empty()) { fail.message = "Could not combine the accompaniment."; return fail; }
+        if (!write(sum_of(rest, rec.frames), work / "accompaniment.f32")) return fail;
+        for (auto& p : rest) std::filesystem::remove(p.first, ec);
         files = {vocals, {"accompaniment", "accompaniment.f32"}};
         res.stems->count = 2;
     }
@@ -815,31 +822,25 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
 
 // ---- audition ----------------------------------------------------------------
 
-namespace {
-std::vector<StemBuffer> read_stems(const StemResult& r, CancelFlag cancel = nullptr) {
+std::vector<StemBuffer> AppController::load_stem_buffers(std::string& err) const {
+    auto r = result();
+    if (!r) { err = "No completed stems to audition."; return {}; }
+    err.clear();
     std::vector<StemBuffer> out;
-    for (auto& lf : r.set.label_to_file) {
+    for (auto& lf : r->set.label_to_file) {
         StemBuffer sb;
         sb.label = lf.first;
-        sb.samples = read_f32(r.dir / lf.second, cancel);
+        sb.samples = read_f32(r->dir / lf.second);
         sb.frames = sb.samples.size() / 2; // stereo interleaved
         out.push_back(std::move(sb));
     }
     return out;
 }
-} // namespace
-
-std::vector<StemBuffer> AppController::load_stem_buffers(std::string& err) const {
-    auto r = result();
-    if (!r) { err = "No completed stems to audition."; return {}; }
-    err.clear();
-    return read_stems(*r);
-}
 
 std::optional<std::vector<float>> AppController::original_timeline(std::string& err) const {
     if (!recording_) { err = "No source timeline loaded."; return std::nullopt; }
     err.clear();
-    return stereo_samples(*recording_);
+    return read_f32(recording_->audio->file());
 }
 
 // ---- export ------------------------------------------------------------------
@@ -878,8 +879,14 @@ ExportOutcome AppController::run_export(const ExportRequest& req) const {
     const std::string base = export_base_name(stems.source_name);
     const std::string ext = req.settings.format == ExportFormat::flac ? ".flac" : ".wav";
 
+    const std::uint64_t files = req.kind == OutputKind::mix ? 1 : req.labels.size();
+    const std::uint64_t sample_bytes = req.settings.depth == ExportDepth::bit16 ? 2 : req.settings.depth == ExportDepth::bit24 ? 3 : 4;
+    // FLAC never gets noticeably larger than the same audio as WAV.
+    std::string err = no_room(req.destination, files * frames * 2 * sample_bytes, "This export");
+    if (!err.empty()) return fail(err);
+
     StagedExport staging;
-    std::string err = open_staging(req.destination, paths_.export_dir, paths_.scratch_dir, ++staging_seq_, staging);
+    err = open_staging(req.destination, paths_.export_dir, paths_.scratch_dir, ++staging_seq_, staging);
     if (!err.empty()) return fail(err);
 
     std::vector<RawTarget> targets;
@@ -898,12 +905,11 @@ ExportOutcome AppController::run_export(const ExportRequest& req) const {
     } else {
         MixRenderRequest mr;
         mr.mix = &req.mix;
-        mr.stems = read_stems(stems, &cancel_export_);
+        for (auto& lf : stems.set.label_to_file) mr.stems.emplace_back(lf.first, stems.dir / lf.second);
         mr.cancel = &cancel_export_;
         mr.settings = req.settings;
         mr.source_frames = stems.frames;
         mr.output = staging.dir / (base + "-mix" + ext);
-        if (stop()) return out;
         auto rr = render_mix_to_file(mr);
         if (!rr.ok) return stop() ? out : fail(rr.message.empty() ? "Mix render failed." : rr.message);
         targets.push_back({"mix", {}, mr.output});

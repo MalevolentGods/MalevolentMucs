@@ -2,11 +2,11 @@
 #
 # Copies every FFmpeg library that the programs in the app load to
 # Contents/Frameworks, points the programs and the libraries there, checks that
-# nothing outside the app and macOS is left, and signs the app again (ad hoc),
-# because changing a program breaks its signature.
+# nothing outside the app and macOS is left, and signs the app again, because changing
+# a program breaks its signature.
 #
 # cmake -DAPP=<x.app> -DPROGRAMS=<a|b> -DFFMPEG=<dir> -DINSTALL_NAME_TOOL=<tool>
-#       -DCODESIGN=<tool> -P bundle_ffmpeg.cmake
+#       -DCODESIGN=<tool> -DIDENTITY=<identity, or - for ad hoc> -P bundle_ffmpeg.cmake
 cmake_minimum_required(VERSION 3.27)
 
 set(frameworks "${APP}/Contents/Frameworks")
@@ -66,12 +66,16 @@ if(outside)
                       "Rebuild FFmpeg as described in docs/macos.md.")
 endif()
 
+set(sign "${CODESIGN}" --force --sign "${IDENTITY}")
+if(NOT IDENTITY STREQUAL "-") # what Apple's notarization asks for
+  list(APPEND sign --options runtime --timestamp)
+endif()
 file(GLOB libs "${frameworks}/*.dylib")
 foreach(f IN LISTS libs)
-  run("${CODESIGN}" --force --sign - "${f}")
+  run(${sign} "${f}")
 endforeach()
 foreach(f IN LISTS programs)
-  run("${CODESIGN}" --force --sign - "${f}")
+  run(${sign} "${f}")
 endforeach()
 configure_file("${FFMPEG}/COPYING.LGPLv2.1" "${APP}/Contents/Resources/FFmpeg-LGPL-2.1.txt" COPYONLY)
-run("${CODESIGN}" --force --sign - "${APP}")
+run(${sign} "${APP}")

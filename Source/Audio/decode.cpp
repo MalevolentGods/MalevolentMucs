@@ -64,10 +64,10 @@ WavLength wav_length(const std::filesystem::path& path) {
 } // namespace
 #endif
 
-DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<bool>* cancel) {
+DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<bool>* cancel, const DecodeSink& sink) {
     DecodedTrack out;
 #if !defined(MM_HAVE_FFMPEG)
-    (void)cancel;
+    (void)cancel; (void)sink;
     out.error = DecodeError::unsupported;
     out.message = "media decoding unavailable (FFmpeg not linked)";
     return out;
@@ -148,25 +148,26 @@ DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<b
         avcodec_free_context(&dec); avformat_close_input(&fmt); return out;
     }
 
-    out.samples.reserve(4096 * 2);
     std::uint64_t total_frames = 0;
     bool saw_data = false;
-    bool frame_error = false;
+    bool frame_error = false, finite = true, stored = true;
+    std::vector<float> tmp;
 
     auto flush_frame = [&](AVFrame* fr) {
         // Resample/conver to float, append.
         int nb = swr_get_out_samples(swr, fr->nb_samples ? fr->nb_samples : 0);
         if (nb <= 0) return;
-        std::vector<float> tmp(static_cast<std::size_t>(nb) * src_ch);
+        tmp.resize(static_cast<std::size_t>(nb) * src_ch);
         // AV_SAMPLE_FMT_FLT is interleaved (packed), so out is a single buffer.
         uint8_t* out_ptr = reinterpret_cast<uint8_t*>(tmp.data());
         int got = swr_convert(swr, &out_ptr, nb,
                               const_cast<const uint8_t**>(fr->extended_data),
                               fr->nb_samples);
         if (got < 0) { frame_error = true; return; }
-        for (int i = 0; i < got; ++i)
-            for (int c = 0; c < src_ch; ++c)
-                out.samples.push_back(tmp[static_cast<std::size_t>(i) * src_ch + c]);
+        tmp.resize(static_cast<std::size_t>(got) * src_ch);
+        for (float v : tmp) finite = finite && std::isfinite(v);
+        if (sink) stored = stored && (got == 0 || sink(tmp.data(), static_cast<std::size_t>(got), src_ch));
+        else out.samples.insert(out.samples.end(), tmp.begin(), tmp.end());
         total_frames += static_cast<std::uint64_t>(got);
         saw_data = true;
     };
@@ -176,7 +177,7 @@ DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<b
     int bad_packets = 0;
     std::int64_t packets = 0;
     // A damaged packet is skipped and counted, and decoding goes on after it.
-    while (!cancelled() && !frame_error && (read = av_read_frame(fmt, pkt)) >= 0) {
+    while (!cancelled() && !frame_error && stored && (read = av_read_frame(fmt, pkt)) >= 0) {
         if (pkt->stream_index == stream_idx) {
             ret = avcodec_send_packet(dec, pkt);
             ++packets;
@@ -204,14 +205,13 @@ DecodedTrack decode_media(const std::filesystem::path& path, const std::atomic<b
         out.samples.clear();
         out.error = DecodeError::cancelled;
         out.message = "cancelled";
+    } else if (!stored) {
+        out.error = DecodeError::not_stored;
+        out.message = "the decoded audio could not be stored";
     } else if (!saw_data || total_frames == 0) {
         out.error = frame_error ? DecodeError::corrupt : DecodeError::no_audio;
         out.message = frame_error ? "audio decode failed" : "no decodable audio samples";
     } else {
-        // Validate finite + nonnegative frame count.
-        bool finite = true;
-        for (std::size_t i = 0; i < out.samples.size(); ++i)
-            if (!std::isfinite(out.samples[i])) { finite = false; break; }
         if (!finite) {
             out.error = DecodeError::corrupt;
             out.message = "decoded audio contains non-finite values";

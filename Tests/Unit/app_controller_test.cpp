@@ -7,6 +7,9 @@
 // orchestration invariants that keep the UI honest.
 #include "App/app_controller.h"
 
+#include "Models/verify.h"
+
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +38,8 @@ int main() {
 
     auto sm = c.setup_model();
     CHECK(!sm.models.empty());
+    CHECK(sm.models[0].version == "r1");
+    CHECK(version_text("stem-fission-v1-small", "ae009a93") == "v1" && version_text("x", "2") == "2");
 
     // ---- offline Balanced install from a local model root --------------------
     fs::path tmp = fs::temp_directory_path() / "mm_app_ctrl_test";
@@ -56,8 +61,19 @@ int main() {
     c.set_paths(p);
 
     // ensure + install offline should succeed (local source).
-    std::string reason = c.ensure_balanced_available();
+    const auto trust = [&](const fs::path& file) { c.set_balanced_file(fs::file_size(file), sha256_of_file(file).sha256); };
+    std::string reason = c.ensure_balanced_available(); // the name alone is not enough
+    CHECK(reason.find("isn’t the Balanced model") != std::string::npos && !c.balanced_installed() && !c.select_model("balanced"));
+    trust(tmp / "model" / "demucs.ggml");
+    reason = c.ensure_balanced_available();
     CHECK(reason.empty());
+    { // the same size with other contents
+        std::fstream f(tmp / "model" / "demucs.ggml", std::ios::in | std::ios::out);
+        f << "D";
+    }
+    fs::last_write_time(tmp / "model" / "demucs.ggml", fs::file_time_type::clock::now() + std::chrono::seconds(5));
+    CHECK(!c.balanced_installed());
+    trust(tmp / "model" / "demucs.ggml");
     CHECK(c.balanced_installed() == true);
     CHECK(!c.model_removable("balanced")); // not downloaded by the app
     CHECK(!c.remove_model("balanced").empty() && fs::exists(tmp / "model" / "demucs.ggml"));
@@ -98,6 +114,8 @@ int main() {
     fs::remove(tmp / "model" / "demucs.ggml");
     CHECK(!c.balanced_installed());
     place(*find_demucs_model(EngineFamily::balanced));
+    CHECK(!c.balanced_installed()); // the right size, but empty
+    trust(tmp / "models" / "balanced" / "demucs.ggml");
     CHECK(c.balanced_installed() && c.model_removable("balanced") && c.remove_model("balanced").empty());
     CHECK(!c.balanced_installed() && !c.ensure_balanced_available().empty());
 

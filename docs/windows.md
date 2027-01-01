@@ -17,6 +17,10 @@ in `models/balanced` beside the program, then in
 `%LOCALAPPDATA%/Malevolent Mucs/models/balanced`. Set `MM_MODEL_ROOT` to run the
 tests that split audio with the real model.
 
+`cpack` in `build/win-x64` makes the package: a zip file of that folder, and an installer
+too when NSIS is installed. The package is not signed, so Windows warns before it starts.
+Set `MM_SOURCE_URL` as `docs/macos.md` describes before giving it to others.
+
 ## Dependencies
 
 `cmake/deps` holds the same Eigen, demucs.cpp and JUCE sources as on the Mac.

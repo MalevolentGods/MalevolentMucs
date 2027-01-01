@@ -32,6 +32,8 @@ option(MM_ENABLE_METAL "Build the Apple GPU path of the inference adapter (macOS
 option(MM_ENABLE_AVX2 "Use AVX2 in the inference adapter (Windows x64)" ON)
 option(MM_ENABLE_QUALIFICATION "Build qualification/engine test group (requires model artifacts)" OFF)
 option(MM_BUILD_TESTS "Build the test suites" ON)
+set(MM_SOURCE_URL "" CACHE STRING "Where users find the source code of this version; shown in About (AGPL)")
+set(MM_SIGN_IDENTITY "-" CACHE STRING "macOS signing identity, such as 'Developer ID Application: ...'; - signs ad hoc")
 
 set(MM_DEPENDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps" CACHE PATH
   "Directory containing vendored external dependencies")
@@ -92,6 +94,7 @@ set(MM_CORE_SOURCES
   Source/Audio/playback.cpp
   Source/Audio/decode.cpp
   Source/Audio/resample.cpp
+  Source/Audio/stereo_source.cpp
   Source/Audio/timeline.cpp
   Source/Export/raw_export.cpp
   Source/Export/verify_export.cpp
@@ -131,6 +134,7 @@ add_library(mm_app_core STATIC
 target_compile_definitions(mm_app_core PRIVATE
   MM_SOURCE_MODEL_ROOT="${PROJECT_SOURCE_DIR}/models/balanced"
   MM_SOURCE_WORKER_DIR="${PROJECT_SOURCE_DIR}/Worker")
+target_compile_definitions(mm_app_core PUBLIC MM_VERSION="${PROJECT_VERSION}" MM_SOURCE_URL="${MM_SOURCE_URL}")
 target_link_libraries(mm_app_core PUBLIC mm_core)
 
 # ---------------------------------------------------------------------------
@@ -298,4 +302,33 @@ include(GNUInstallDirs)
 install(TARGETS mm-worker RUNTIME DESTINATION bin)
 if(WIN32 AND MM_FFMPEG_ENABLED)
   install(FILES ${MM_FFMPEG_DLLS} DESTINATION bin)
+endif()
+
+# `cpack` in the build folder makes the package for users: a disk image on macOS
+# (docs/macos.md), an installer or else a zip file on Windows (docs/windows.md).
+if(MM_ENABLE_GUI)
+  set(CPACK_PACKAGE_NAME "Malevolent Mucs")
+  set(CPACK_PACKAGE_VENDOR "Malevolent Mucs")
+  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
+  set(CPACK_PACKAGE_INSTALL_DIRECTORY "Malevolent Mucs")
+  set(CPACK_VERBATIM_VARIABLES ON)
+  set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};app;/")
+  if(APPLE)
+    set(CPACK_GENERATOR DragNDrop)
+    set(CPACK_DMG_VOLUME_NAME "Malevolent Mucs")
+    set(CPACK_PACKAGE_FILE_NAME "Malevolent-Mucs-${PROJECT_VERSION}-mac-arm64")
+  elseif(WIN32)
+    find_program(MM_MAKENSIS makensis PATHS "C:/Program Files (x86)/NSIS")
+    set(CPACK_GENERATOR ZIP)
+    if(MM_MAKENSIS)
+      list(APPEND CPACK_GENERATOR NSIS64)
+    endif()
+    set(CPACK_NSIS_DISPLAY_NAME "Malevolent Mucs")
+    set(CPACK_NSIS_INSTALLED_ICON_NAME "Malevolent Mucs.exe")
+    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
+    set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
+    set(CPACK_PACKAGE_EXECUTABLES "Malevolent Mucs" "Malevolent Mucs")
+    set(CPACK_PACKAGE_FILE_NAME "Malevolent-Mucs-${PROJECT_VERSION}-win-x64")
+  endif()
+  include(CPack)
 endif()

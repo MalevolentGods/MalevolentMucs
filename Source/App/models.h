@@ -15,6 +15,8 @@ std::string duration_text(std::uint64_t frames, std::uint64_t rate);
 std::string rate_text(std::uint64_t rate);
 // "84 MB", "1.8 GB" (decimal units, as Finder shows them)
 std::string size_text(std::uint64_t bytes);
+// A catalog version as the user sees it: "r1", or "v1" for both Stem Fission models.
+std::string version_text(const std::string& model_id, const std::string& version);
 // "Vocals" for "vocals"
 std::string part_title(const std::string& label);
 

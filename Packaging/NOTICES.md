@@ -16,7 +16,7 @@ All code components below are vendored/dynamic-linked in the shipped app.
 |-----------|---------|--------|-----------------|------------------------------|
 | Eigen | dd8c71e62 (pin for demucs.cpp) | gitlab.com/libeigen/eigen | MPL-2.0 (module) / MIT subset (MPL2 + MINPACK/BSD files vendored) | Retain MPL-2.0 header in redistributed files; `COPYING*` kept in `cmake/deps/eigen/`. |
 | demucs.cpp | 4edae49 | github.com/sevagh/demucs.cpp | MIT (Code) — copyright (c) 2023 Sevag H | Redistribute the MIT notice text; code-only (weights separate). |
-| FFmpeg | 7.1 (built) | ffmpeg.org | **LGPL-2.1-or-later** (our build: GPL/nonfree disabled, network protocols off) — **dynamic-link only, NOT static** | Dynamic-link the libs (done via dylib/so/dll); `COPYING.LGPLv2.1`/`COPYING.LGPLv3` in `cmake/deps/ffmpeg/` and `cmake/deps/ffmpeg-macos/`; the macOS app carries the licence as `Contents/Resources/FFmpeg-LGPL-2.1.txt`; no GPL components linked. |
+| FFmpeg | 7.1 (built) | ffmpeg.org | **LGPL-2.1-or-later** (our build: GPL/nonfree disabled, network protocols off) — **dynamic-link only, NOT static** | Dynamic-link the libs (done via dylib/so/dll); `COPYING.LGPLv2.1`/`COPYING.LGPLv3` in `cmake/deps/ffmpeg/` and `cmake/deps/ffmpeg-macos/`; the licence is in the About screen and in `Licences.txt` of each package; no GPL components linked. |
 | JUCE | 8.0.3 (git tag) | juce-framework/JUCE | **AGPL-3.0** (selected, maintainer-approved 2026-12-30); commercial EULA documented as alternative | Distribute the complete corresponding source to recipients; include the AGPL notice in the app About; not GPL/MIT. |
 | Dela Gothic One (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/delagothicone) | **OFL-1.1**, no Reserved Font Name | Embedded unmodified in the app with its licence, `Source/App/assets/fonts/DelaGothicOne-OFL.txt`. Not to be sold by itself. |
 | Familjen Grotesk (font) | google/fonts d50d12f1 | github.com/google/fonts (ofl/familjengrotesk) | **OFL-1.1**, no Reserved Font Name | Embedded with its licence, `Source/App/assets/fonts/FamiljenGrotesk-OFL.txt`. **Modified**: static 400, 600 and 700 weights instanced from the variable font with fontTools 4.60.1. Not to be sold by itself. |
@@ -67,8 +67,12 @@ verified-against-manifest files become active (FR-015).
 ## Open distribution gates (do not ship until resolved)
 
 - **JUCE AGPL-3.0**: source-release obligation is accepted for this open-source
-  project. Confirm the About/notice ships AGPL text + source offer.
+  project. The About screen and `Licences.txt` carry the AGPL text and every other
+  licence (`Packaging/licences/licences.cmake`). **Still open:** the address of the source
+  code, `MM_SOURCE_URL`; without it the About screen only states the right to the source.
 - **demucs weight rights**: a record of upstream permission is required before an app
   that offers any of the four Demucs downloads is released publicly (research §2).
   Development builds offer them, with the uncertainty shown before each download.
 - **packaging/signing + win-x64 (Zeus) acceptance**: T068 gate not yet run.
+  `cpack` makes an ad hoc signed disk image on macOS (docs/macos.md). Signing with a
+  Developer ID and notarization need a paid Apple account.

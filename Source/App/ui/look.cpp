@@ -72,6 +72,7 @@ Look::Look() {
     setColour(juce::TextEditor::textColourId, col::cream);
     setColour(juce::TextEditor::backgroundColourId, col::panel);
     setColour(juce::TextEditor::highlightColourId, col::line);
+    setColour(juce::ScrollBar::thumbColourId, col::mute);
     setColour(juce::CaretComponent::caretColourId, col::cream);
     setColour(juce::TooltipWindow::backgroundColourId, col::panel);
     setColour(juce::TooltipWindow::textColourId, col::cream);

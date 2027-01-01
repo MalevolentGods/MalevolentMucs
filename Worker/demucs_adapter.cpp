@@ -169,14 +169,42 @@ private:
     bool closed_ = false;
 };
 
-bool write_part_f32(const EngineRequest& req, const float* data, std::size_t count,
-                    const std::string& label, FailureCode& reason) {
-    std::filesystem::path out = std::filesystem::path(req.output_dir) / (label + ".f32");
-    std::ofstream f(out, std::ios::binary);
-    if (!f) { reason = FailureCode::io_error; return false; }
-    f.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(count * sizeof(float)));
-    return f.good();
-}
+// One part's output, written as its frames are finished. Frames that are skipped are
+// silent, so that the file always has the length of the input.
+class PartFile {
+public:
+    PartFile(const EngineRequest& req, const std::string& label)
+        : out_(std::filesystem::path(req.output_dir) / (label + ".f32"), std::ios::binary), frames_(req.frames) {
+        buffer_.reserve(2 * kBuffered);
+    }
+    void put(std::uint64_t frame, float l, float r) {
+        silence_until(frame);
+        add(l, r);
+    }
+    bool finish() {
+        silence_until(frames_);
+        flush();
+        out_.close();
+        return !out_.fail();
+    }
+
+private:
+    static constexpr std::size_t kBuffered = 16384;
+    void silence_until(std::uint64_t frame) { while (at_ < frame) add(0.0f, 0.0f); }
+    void add(float l, float r) {
+        buffer_.push_back(l);
+        buffer_.push_back(r);
+        ++at_;
+        if (buffer_.size() == 2 * kBuffered) flush();
+    }
+    void flush() {
+        out_.write(reinterpret_cast<const char*>(buffer_.data()), static_cast<std::streamsize>(buffer_.size() * sizeof(float)));
+        buffer_.clear();
+    }
+    std::ofstream out_;
+    std::uint64_t frames_, at_ = 0;
+    std::vector<float> buffer_;
+};
 #endif // MM_HAVE_DEMUCS
 
 } // namespace
@@ -224,25 +252,20 @@ bool run_demucs(const DemucsModel& spec, const EngineRequest& req, const Progres
     const float sd = stats.std(req.frames);
 
     // ---- Output writers (one headerless f32 per part) ----------------------
-    std::vector<std::vector<float>> part_buf(spec.parts.size());
-    for (int t = 0; t < parts; ++t)
-        part_buf[t].resize(static_cast<std::size_t>(req.frames) * 2, 0.0f);
+    std::vector<std::unique_ptr<PartFile>> files;
+    out.labels.clear();
+    for (const auto& part : spec.parts) {
+        files.push_back(std::make_unique<PartFile>(req, part));
+        out.labels.push_back({part, std::string(part) + ".f32"});
+    }
+    auto finish_files = [&] {
+        for (auto& f : files)
+            if (!f->finish()) { reason = FailureCode::io_error; return false; }
+        return true;
+    };
 
     // Exact silence bypass (research.md §3): an all-zero track yields zero stems.
-    if (all_silent) {
-        out.labels.clear();
-        for (int t = 0; t < parts; ++t) {
-            if (!write_part_f32(req, part_buf[t].data(), part_buf[t].size(),
-                                spec.parts[t], reason))
-                return false;
-            out.labels.push_back({spec.parts[t], std::string(spec.parts[t]) + ".f32"});
-        }
-        return true;
-    }
-
-    out.labels.clear();
-    for (int t = 0; t < parts; ++t)
-        out.labels.push_back({spec.parts[t], std::string(spec.parts[t]) + ".f32"});
+    if (all_silent) return finish_files();
 
     auto write_finalized = [&](int source, float l, float r, std::uint64_t frame) {
         // The stream includes `lead` shift-pad frames at the front. Drop them:
@@ -250,8 +273,7 @@ bool run_demucs(const DemucsModel& spec, const EngineRequest& req, const Progres
         if (frame < lead) return;
         std::uint64_t oidx = frame - lead;
         if (oidx >= req.frames) return;
-        part_buf[source][2*oidx]   = l * sd + mean;
-        part_buf[source][2*oidx+1] = r * sd + mean;
+        files[static_cast<std::size_t>(source)]->put(oidx, l * sd + mean, r * sd + mean);
     };
 
     // ---- Pass 2: bounded streaming overlap-add -----------------------------
@@ -372,13 +394,7 @@ bool run_demucs(const DemucsModel& spec, const EngineRequest& req, const Progres
     }
     if (!ok || cancelled) { reason = FailureCode::inference_failed; return false; }
 
-    // Write each completed part to disk.
-    for (int t = 0; t < parts; ++t) {
-        if (!write_part_f32(req, part_buf[t].data(), part_buf[t].size(),
-                            spec.parts[t], reason))
-            return false;
-    }
-    return true;
+    return finish_files();
 #endif // MM_HAVE_DEMUCS
 }
 

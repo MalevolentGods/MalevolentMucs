@@ -145,7 +145,15 @@ int main() {
     use(worker_script(tmp / "crash.sh", "echo '{\"v\":1,\"type\":\"accepted\",\"job\":\"app-1\"}'\nkill -SEGV $$\n"));
     r = separate(c);
     CHECK(!r.ok && r.message.find("stopped unexpectedly") != std::string::npos);
-    CHECK(fs::is_empty(p.scratch_dir)); // staged audio is removed
+    const auto folders = [&] { return std::distance(fs::directory_iterator(p.scratch_dir), fs::directory_iterator()); };
+    CHECK(folders() == 1); // the recording; what the job staged is removed
+
+    // ---- A full disk is noticed before the engine starts ----------------------
+    c.set_free_space([](const fs::path&) { return std::optional<std::uint64_t>(1000000); });
+    r = separate(c);
+    CHECK(!r.ok && r.message.find("Splitting this recording needs about 54 MB of free disk space, and only 1 MB is free") == 0);
+    CHECK(folders() == 1);
+    c.set_free_space({});
     CHECK(c.last_outcome() == JobOutcome::failed && !c.has_stems());
 
     // ---- Cancel reaches a silent worker, and a stuck one is terminated -------
@@ -309,6 +317,10 @@ int main() {
             return n;
         };
         CHECK(c.run_export(c.make_export(OutputKind::raw, {"vocals"}, dest)).ok && notes() == 0);
+        c.set_free_space([](const fs::path&) { return std::optional<std::uint64_t>(1000000); });
+        const auto full = c.run_export(c.make_export(OutputKind::raw, {"vocals"}, dest));
+        CHECK(!full.ok && full.error.find("This export needs about") == 0 && full.error.find("choose another folder") != std::string::npos);
+        c.set_free_space({});
         const fs::path out = tmp / "Exports of a crash";
         const auto note = [&](const std::string& id, const fs::path& dir) {
             std::ofstream(p.scratch_dir / ("export-" + id + ".txt"), std::ios::binary) << dir.string();

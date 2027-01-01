@@ -45,7 +45,7 @@ int main() {
         fs::path wav = wd / "tone.wav";
         std::string e;
         if (write_one_wav(cd, 44100, ExportDepth::bit24, wav, e)) {
-            auto r = import_local_file(wav);
+            auto r = import_local_file(wav, false, wd / "stored");
             if (r.decoded_frames.has_value()) {
                 CHECK(r.ok);
                 CHECK(r.state == LocalImportState::ok);
@@ -53,7 +53,14 @@ int main() {
                 CHECK(*r.sample_rate == 44100);
                 CHECK(r.channels == 1);
                 CHECK(!r.over_default_limit);
-                CHECK(r.samples.size() == N); // decoded timeline staged
+                CHECK(r.audio && fs::file_size(r.audio->file()) == N * 8); // stereo, on the disk
+                std::ifstream f(r.audio->file(), std::ios::binary);
+                float first[4] = {};
+                f.read(reinterpret_cast<char*>(first), sizeof first);
+                CHECK(first[2] == first[3] && std::fabs(first[2] - mono[1]) < 1e-6f);
+                f.close();
+                r.audio.reset();
+                CHECK(!fs::exists(wd / "stored")); // gone with its last user
             } else {
                 // FFmpeg not linked: still a usable (unsupported) result path.
                 CHECK(!r.ok);
@@ -71,10 +78,10 @@ int main() {
             CHECK(import_local_file(whole).ok);
             fs::copy_file(whole, cut);
             fs::resize_file(cut, fs::file_size(whole) / 2);
-            auto r = import_local_file(cut);
+            auto r = import_local_file(cut, false, wd / "stored");
             CHECK(!r.ok && r.state == LocalImportState::damaged && !r.reason.empty());
             CHECK(r.expected_frames == N && *r.decoded_frames > N / 4 && *r.decoded_frames < N * 3 / 4);
-            CHECK(r.samples.size() == *r.decoded_frames); // the readable part is kept
+            CHECK(r.audio && fs::file_size(r.audio->file()) == *r.decoded_frames * 8); // the readable part is kept
             accept_damaged(r);
             CHECK(r.ok && r.state == LocalImportState::ok);
             return 0;

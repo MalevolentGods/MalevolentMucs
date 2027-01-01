@@ -11,6 +11,7 @@
 
 #include "App/main_window.h"
 #include "Export/raw_export.h"
+#include "Models/verify.h"
 #include "Platform/platform.h"
 #include "Tests/Support/script.h"
 
@@ -258,13 +259,17 @@ private:
         click("Import");
         wait("download", [this] { return has_text("Downloading the audio, 45%"); });
         shoot("Setup-youtube-downloading");
+        step([this] { EXPECT(!content().request_close() && has_text("Closing now stops the YouTube import. Nothing from it is kept.")); });
+        shoot("Close-import");
+        click("Keep working");
+        step([this] { EXPECT(content().screen() == AppScreen::setup && has_text("Downloading the audio, 45%")); });
         click("Cancel");
         wait("cancelled", [this] { return !has_text("Downloading") && has_text("Drop a file here"); });
         click("Import");
         wait("download again", [this] { return has_text("Downloading the audio, 45%"); });
         step([this] { std::ofstream(tmp_ / "go") << "x"; });
         wait("import from YouTube", [this] { return has_text("Mr. Muck, live at the swamp") && has_text("3:42, stereo, 48 kHz"); });
-        step([this] { EXPECT(!can_import() && fs::is_empty(tmp_ / "scratch")); });
+        step([this] { EXPECT(!can_import() && std::distance(fs::directory_iterator(tmp_ / "scratch"), fs::directory_iterator()) == 1); });
         shoot("Setup-youtube-done");
     }
 
@@ -275,6 +280,14 @@ private:
         click("Check again");
         step([this] { EXPECT(content().screen() == AppScreen::first_run && has_text("was not found")); });
         shoot("FirstRun-still-missing");
+        step([this] {
+            fs::create_directories(tmp_ / "none");
+            std::ofstream(tmp_ / "none" / "demucs.ggml") << "another model";
+        });
+        click("Check again");
+        step([this] { EXPECT(content().screen() == AppScreen::first_run && has_text("isn’t the Balanced model")); });
+        shoot("FirstRun-wrong-file");
+        step([this] { fs::remove(tmp_ / "none" / "demucs.ggml"); });
         click("Download Balanced");
         step([this] {
             EXPECT(has_text("Download Balanced") && has_text("Hugging Face") && has_text("terms for the weights are unclear"));
@@ -286,11 +299,25 @@ private:
         click("Later");
         shoot("Setup-no-model");
         step([this] {
-            fs::create_directories(tmp_ / "none");
             std::ofstream(tmp_ / "none" / "demucs.ggml") << "x";
+            ctrl_->set_balanced_file(1, sha256_of_file(tmp_ / "none" / "demucs.ggml").sha256);
         });
         click("Balanced. Demucs. 2 or 4 parts. Not installed."); // finds the copy that appeared
         shoot("Setup-empty");
+        click("About");
+        step([this] { EXPECT(content().screen() == AppScreen::about && has_text("GNU Affero General Public License")); });
+        shoot("About");
+        step([this] {
+            auto* box = find<juce::ComboBox>(content(), [](juce::ComboBox&) { return true; });
+            auto* text = find<juce::TextEditor>(content(), [](juce::TextEditor& t) { return t.getTitle() == "Licence text"; });
+            EXPECT(box && text && box->getNumItems() == 10 && text->getText().contains("Remote Network Interaction"));
+            for (int i = 0; box && text && i < box->getNumItems(); ++i) {
+                box->setSelectedItemIndex(i, juce::sendNotificationSync);
+                EXPECT(text->getText().length() > 500 && !text->getText().contains("####"));
+            }
+        });
+        click("Back");
+        step([this] { EXPECT(content().screen() == AppScreen::setup); });
 
         plan_youtube();
 
@@ -520,7 +547,7 @@ private:
         click("Separate into 6 parts");
         wait_screen(AppScreen::stems, "six stems");
         click("Mute Piano");
-        step([this] { EXPECT(has_text("As heard, no piano") && has_text("separated with Extended on the GPU")); });
+        step([this] { EXPECT(has_text("As heard, no piano") && has_text("separated with Extended r1 on the GPU")); });
         shoot("Stems-six");
         click("Mute Guitar");
         step([this] { EXPECT(has_text("As heard, 4 of 6 parts")); });

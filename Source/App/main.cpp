@@ -18,7 +18,7 @@ mm::AppPaths prepare_paths() {
 class MucsApp final : public juce::JUCEApplication {
 public:
     const juce::String getApplicationName() override { return "Malevolent Mucs"; }
-    const juce::String getApplicationVersion() override { return "0.1.0"; }
+    const juce::String getApplicationVersion() override { return MM_VERSION; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
     void initialise(const juce::String&) override {
@@ -28,8 +28,16 @@ public:
         window_ = std::make_unique<mm::MainWindow>(*controller_);
         window_->content().on_quit = [] { quit(); };
         window_->setVisible(true);
+#if JUCE_MAC
+        juce::PopupMenu about;
+        about.addItem("About Malevolent Mucs", [this] { if (window_) window_->content().show_about(); });
+        juce::MenuBarModel::setMacMainMenu(&menu_, &about);
+#endif
     }
     void shutdown() override {
+#if JUCE_MAC
+        juce::MenuBarModel::setMacMainMenu(nullptr);
+#endif
         window_.reset();
         controller_.reset(); // cancels and joins running jobs
     }
@@ -39,6 +47,13 @@ public:
     }
 
 private:
+#if JUCE_MAC
+    struct NoMenus final : juce::MenuBarModel { // only the menu with the app's name
+        juce::StringArray getMenuBarNames() override { return {}; }
+        juce::PopupMenu getMenuForIndex(int, const juce::String&) override { return {}; }
+        void menuItemSelected(int, int) override {}
+    } menu_;
+#endif
     std::unique_ptr<mm::AppController> controller_;
     std::unique_ptr<mm::MainWindow> window_;
 };

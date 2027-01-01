@@ -8,9 +8,14 @@ endif()
 
 juce_add_gui_app(mm_app
     PRODUCT_NAME "Malevolent Mucs"
+    VERSION "${PROJECT_VERSION}"
     BUNDLE_ID "org.malevolentmucs.app"
     COPY_PLUGIN_AFTER_BUILD FALSE
     ICON_SIZE 128)
+
+include("${PROJECT_SOURCE_DIR}/Packaging/licences/licences.cmake")
+set(MM_LICENCES "${CMAKE_CURRENT_BINARY_DIR}/Licences.txt")
+mm_write_licences("${MM_LICENCES}")
 
 # Fonts (SIL OFL 1.1, licences beside them and in Packaging/NOTICES.md). The
 # licence texts are embedded with the fonts they cover.
@@ -23,12 +28,14 @@ juce_add_binary_data(mm_assets
         assets/fonts/FamiljenGrotesk-Regular.ttf
         assets/fonts/FamiljenGrotesk-SemiBold.ttf
         assets/fonts/FamiljenGrotesk-Bold.ttf
-        assets/fonts/FamiljenGrotesk-OFL.txt)
+        assets/fonts/FamiljenGrotesk-OFL.txt
+        "${MM_LICENCES}")
 
 # Everything except main.cpp, shared with the screenshot tool in Tests.
 set(MM_APP_UI_SOURCES
     audio_output.cpp
     main_content.cpp
+    ui/about_screen.cpp
     ui/look.cpp
     ui/monster.cpp
     ui/panel_screens.cpp
@@ -83,6 +90,7 @@ if(APPLE AND MM_FFMPEG_ENABLED)
             "-DFFMPEG=${MM_FFMPEG_DIR}"
             "-DINSTALL_NAME_TOOL=${CMAKE_INSTALL_NAME_TOOL}"
             "-DCODESIGN=${MM_CODESIGN}"
+            "-DIDENTITY=${MM_SIGN_IDENTITY}"
             -P "${PROJECT_SOURCE_DIR}/cmake/macos/bundle_ffmpeg.cmake"
         VERBATIM)
 endif()
@@ -90,14 +98,27 @@ endif()
 # The Stem Fission worker runs in the optional Python that the app sets up.
 foreach(f stem_fission_worker.py stem_fission_requirements.txt
             demucs_gpu_worker.py demucs_gpu_requirements.txt demucs_gpu_amd_requirements.txt)
-  target_sources(mm_app PRIVATE "${PROJECT_SOURCE_DIR}/Worker/${f}")
-  set_source_files_properties("${PROJECT_SOURCE_DIR}/Worker/${f}" PROPERTIES
+  list(APPEND MM_APP_FILES "${PROJECT_SOURCE_DIR}/Worker/${f}")
+endforeach()
+foreach(f IN LISTS MM_APP_FILES MM_LICENCES)
+  target_sources(mm_app PRIVATE "${f}")
+  set_source_files_properties("${f}" PROPERTIES
       HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION Resources)
   if(NOT APPLE)
     add_custom_command(TARGET mm_app POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/Worker/${f}" "$<TARGET_FILE_DIR:mm_app>"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${f}" "$<TARGET_FILE_DIR:mm_app>"
         VERBATIM)
   endif()
 endforeach()
 
 target_link_libraries(mm_app PRIVATE ${MM_APP_UI_LIBS})
+
+# What a package holds: the finished app folder as it is. A normal target install
+# would change the programs after they were signed.
+if(APPLE)
+  install(DIRECTORY "$<TARGET_BUNDLE_DIR:mm_app>" DESTINATION . COMPONENT app USE_SOURCE_PERMISSIONS)
+elseif(WIN32)
+  install(DIRECTORY "$<TARGET_FILE_DIR:mm_app>/" DESTINATION . COMPONENT app
+    PATTERN "*.pdb" EXCLUDE PATTERN "*.ilk" EXCLUDE PATTERN "*.lib" EXCLUDE PATTERN "*.exp" EXCLUDE
+    PATTERN "models" EXCLUDE)
+endif()

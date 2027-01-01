@@ -15,9 +15,9 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace mm {
 
@@ -30,9 +30,18 @@ enum class LocalImportState {
     no_audio,         // no decodable audio track
     too_many_channels,// not mono/stereo
     over_default_limit, // longer than 120 min (offer Unlimited/new source)
+    no_space,         // the decoded audio did not fit on the disk
     damaged,          // only part of it could be read; usable if the user agrees
     cancelled,        // the user stopped the import
     invalid,          // other invalid input
+};
+
+// The decoded audio of one recording, in a private folder that goes away with the
+// last user of the recording.
+struct DecodedFile {
+    std::filesystem::path folder;
+    std::filesystem::path file() const { return folder / "original.f32"; } // stereo f32, source rate
+    ~DecodedFile();
 };
 
 struct LocalImportResult {
@@ -46,17 +55,18 @@ struct LocalImportResult {
     int channels = 0;
     bool over_default_limit = false; // for the Unlimited prompt
     // Length the file states, when `state` is damaged and the file states one. The
-    // readable part is in `samples`; accept_damaged() turns it into a usable import.
+    // readable part is in `audio`; accept_damaged() turns it into a usable import.
     std::optional<std::uint64_t> expected_frames;
-    std::vector<float> samples;     // staged decoded interleaved floats (source rate)
+    std::shared_ptr<const DecodedFile> audio; // null when nothing was stored
 };
 
 // Validate and stage a local audio/video file. `allow_unlimited` reflects the
-// user's duration policy (false => default 120-min cap enforced). If `store` is
-// true, the decoded timeline is retained in `samples` for downstream staging.
+// user's duration policy (false => default 120-min cap enforced). The decoded
+// audio goes to a file in `folder`, which is created for it, and nowhere when that
+// is empty. It never sits in memory as a whole.
 LocalImportResult import_local_file(const std::filesystem::path& path,
                                     bool allow_unlimited = false,
-                                    bool store = true,
+                                    const std::filesystem::path& folder = {},
                                     const std::atomic<bool>* cancel = nullptr);
 
 // The user chose to use the readable part of a damaged recording.

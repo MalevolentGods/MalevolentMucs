@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,7 @@ enum class DecodeError {
     too_many_channels, // not mono/stereo
     io,                // read failure
     cancelled,         // the caller asked to stop
+    not_stored,        // the sink could not take the audio
 };
 
 struct DecodedTrack {
@@ -41,7 +43,7 @@ struct DecodedTrack {
     FrameRate rate = 0;                // source sample rate R (preserved)
     int channels = 0;                  // 1 or 2
     // Parts could not be decoded, or the file ends before the length it states.
-    // `samples` then holds only what could be read (FR-002: never truncate silently).
+    // `samples` or the sink then got only what could be read (FR-002: never truncate silently).
     bool damaged = false;
     FrameCount expected_frames = 0;    // length the file states, 0 when it states none
     std::vector<float> samples;        // interleaved [L][R] float, source rate
@@ -51,8 +53,11 @@ struct DecodedTrack {
 // Decode `path` into raw interleaved float samples. The return `.ok` is true
 // for a valid finite nonempty mono/stereo track. Source file is opened read-only.
 // Decoding stops soon after `cancel` becomes true.
+// With a sink, the audio goes there in pieces and `samples` stays empty, so that
+// memory does not grow with the length. The sink returns false to stop.
+using DecodeSink = std::function<bool(const float* samples, std::size_t frames, int channels)>;
 DecodedTrack decode_media(const std::filesystem::path& path,
-                          const std::atomic<bool>* cancel = nullptr);
+                          const std::atomic<bool>* cancel = nullptr, const DecodeSink& sink = {});
 
 } // namespace mm
 

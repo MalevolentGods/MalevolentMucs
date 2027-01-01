@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -59,7 +60,7 @@ struct Recording {
     FrameCount frames = 0;
     FrameRate rate = 0;
     int channels = 0;
-    std::vector<float> samples; // interleaved, source rate
+    std::shared_ptr<const DecodedFile> audio;
 };
 
 // One complete separation. Owns its private folder.
@@ -67,12 +68,13 @@ struct StemResult {
     std::string source_name;
     FrameCount frames = 0;
     FrameRate rate = 0;
-    std::string model_name;
+    std::string model_name, model_version;
     ComputeDevice requested_device = ComputeDevice::cpu;
     std::optional<ComputeDevice> device;    // used by the engine, if it said so
     StemSet set;                            // ordered label -> file in dir
     std::filesystem::path dir;
-    std::filesystem::path original;         // the recording as stereo f32
+    std::shared_ptr<const Recording> recording;
+    std::filesystem::path original;         // the recording as stereo f32, which it owns
     std::vector<std::vector<float>> peaks;  // waveform overview, in set order
 
     std::vector<std::string> labels() const;
@@ -112,7 +114,12 @@ public:
     void setup_catalog();
     SetupModel setup_model() const;
     std::string ensure_balanced_available() const; // "" or what is missing
+    // Only the exact file that the app knows counts, wherever it came from (FR-006).
     bool balanced_installed() const;
+    void set_balanced_file(std::uint64_t bytes, std::string sha256) { // for tests
+        balanced_file_ = {"", "", bytes, std::move(sha256)};
+        checked_.clear();
+    }
     void defer_setup() { setup_deferred_ = true; }
 
     // The model that the next separation uses. Only installed models can be chosen.
@@ -167,6 +174,10 @@ public:
     void start_youtube_import(const RightsConfirmation& rights, bool unlimited);
     std::function<void(const ImportProgress&)> on_import_progress;
     void set_http(HttpGet get) { http_ = std::move(get); } // for tests
+
+    // Free bytes on the disk of a folder, or nothing when that is unknown.
+    using FreeSpace = std::function<std::optional<std::uint64_t>(const std::filesystem::path&)>;
+    void set_free_space(FreeSpace f) { free_space_ = std::move(f); } // for tests
 
     bool has_recording() const { return recording_ != nullptr; }
     void clear_recording();
@@ -249,17 +260,28 @@ private:
     // Convert to the model rate, run the worker, convert the stems back, combine
     // for two parts, and check that every part lines up.
     SeparationResult separate_recording(Job& job, StemResult& out);
+    // "" when `bytes` fit on the disk of `folder`, else what to tell the user.
+    std::string no_room(const std::filesystem::path& folder, std::uint64_t bytes, const std::string& purpose) const;
+    std::filesystem::path next_import_folder();
     void report(const std::string& stage, std::uint64_t done, std::uint64_t total);
     std::string export_now(OutputKind kind, const std::string& destination);
-    LocalImportResult import_youtube(const std::string& video_id, bool unlimited, const std::filesystem::path& work);
+    LocalImportResult import_youtube(const std::string& video_id, bool unlimited, const std::filesystem::path& work,
+                                     const std::filesystem::path& folder);
     void run_import(std::function<LocalImportResult()> import);
 
     AppPaths paths_;
     HttpGet http_ = https_get;
+    FreeSpace free_space_;
     Catalog catalog_;
     bool setup_deferred_ = false;
 
     std::filesystem::path demucs_dir(const std::string& id) const; // holds the weights
+    // Whether `file` is the Balanced model. Reads a file again only after it changed.
+    bool is_balanced(const std::filesystem::path& file) const;
+    std::optional<CatalogFile> balanced_file_; // instead of the catalog's
+    struct CheckedFile { std::uint64_t bytes = 0; std::filesystem::file_time_type changed; bool ok = false; };
+    mutable std::mutex checked_mutex_;
+    mutable std::map<std::filesystem::path, CheckedFile> checked_; // guarded by checked_mutex_
     DemucsSetup demucs_{{}};
     GpuSupport gpu_{{}, {}};
     std::optional<HostSystem> gpu_host_;
@@ -281,7 +303,7 @@ private:
     std::atomic<bool> cancel_{false};
     std::atomic<JobOutcome> outcome_{JobOutcome::none};
     std::thread separation_thread_;
-    std::uint64_t job_seq_ = 0, youtube_seq_ = 0;
+    std::uint64_t job_seq_ = 0, import_seq_ = 0;
 
     mutable std::mutex state_mutex_; // result_, progress_, last_error_
     std::shared_ptr<const StemResult> result_;

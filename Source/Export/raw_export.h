@@ -2,10 +2,12 @@
 #ifndef MM_EXPORT_RAW_EXPORT_H
 #define MM_EXPORT_RAW_EXPORT_H
 
+#include "Audio/stereo_source.h"
 #include "Export/export_util.h"
 #include "Jobs/cancel_flag.h"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,10 +37,15 @@ bool write_export_files(const ExportSettings& settings,
                         ExportResult& result,
                         CancelFlag cancel = nullptr);
 
-// Encode one interleaved stereo buffer on the source timeline as WAV or FLAC at
-// the resolved rate and depth, `frame_count` frames long. Integer depths refuse
-// audio that would clip (desktop.md: no silent clipping). `overflow_db`, when
-// given, receives how far the peak is over full scale, or 0.
+// Encode stereo audio on the source timeline as WAV or FLAC at the resolved rate and
+// depth, `frame_count` frames long. Integer depths refuse audio that would clip
+// (desktop.md: no silent clipping). `overflow_db`, when given, receives how far the
+// peak is over full scale, or 0. The audio passes through in pieces.
+bool write_audio(std::unique_ptr<StereoSource> in, const ExportSettings& settings,
+                 FrameCount frame_count, const std::filesystem::path& out,
+                 std::string& err, float* overflow_db = nullptr, CancelFlag cancel = nullptr);
+
+// The same for a stereo buffer in memory.
 bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
                       FrameCount frame_count, const std::filesystem::path& out,
                       std::string& err, float* overflow_db = nullptr,

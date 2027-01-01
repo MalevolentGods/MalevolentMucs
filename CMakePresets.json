@@ -24,12 +24,10 @@
       "inherits": "base",
       "displayName": "macOS Apple Silicon (development Mac)",
       "description": "General validation target per plan.md; Apple Clang.",
-      "architecture": "arm64",
+      "generator": "Unix Makefiles",
       "cacheVariables": {
-        "CMAKE_CXX_COMPILER": "clang++",
-        "CMAKE_BUILD_TYPE": "Release",
-        "MM_ENABLE_FFMPEG": "OFF",
-        "MM_ENABLE_GUI": "OFF"
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_BUILD_TYPE": "Release"
       },
       "condition": {
         "type": "equals",
@@ -70,14 +68,14 @@
       "configurePreset": "mac-arm64",
       "configuration": "Release",
       "output": { "outputOnFailure": true },
-      "filter": { "label": ["offline"] }
+      "filter": { "include": { "label": "offline" } }
     },
     {
       "name": "win-x64",
       "configurePreset": "win-x64",
       "configuration": "Release",
       "output": { "outputOnFailure": true },
-      "filter": { "label": ["offline"] }
+      "filter": { "include": { "label": "offline" } }
     }
   ]
 }

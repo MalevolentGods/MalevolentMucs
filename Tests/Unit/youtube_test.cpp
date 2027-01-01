@@ -308,7 +308,12 @@ int imports(const fs::path& tmp) {
     CHECK(r.result.sample_rate == 48000u && r.result.decoded_frames == 24000u);
     CHECK(r.stages.front() == "yt-dlp 0" && r.stages.back() == "read 0");
     CHECK(std::count(r.stages.begin(), r.stages.end(), "download 50") == 1);
-    CHECK(fs::is_empty(p.scratch_dir)); // the downloaded file is gone
+    const auto only_recording = [&] { // the downloaded file is gone
+        std::vector<fs::path> files;
+        for (auto& e : fs::recursive_directory_iterator(p.scratch_dir)) if (e.is_regular_file()) files.push_back(e.path().filename());
+        return files == std::vector<fs::path>{"original.f32"};
+    };
+    CHECK(only_recording());
     const std::string args = read(tmp / "args");
     CHECK(contains(args, "\n--\nhttps://www.youtube.com/watch?v=9N-I-tYHqDA\n") && contains(args, "--ignore-config\n"));
     CHECK(contains(args, "deno:" + p.youtube_dir.string()) && !contains(args, "--cookies"));
@@ -348,7 +353,7 @@ int imports(const fs::path& tmp) {
     use("(sleep 2; touch '" + (tmp / "survived").string() + "') &\necho 'MM-BYTES 1 100'\nsleep 30\n");
     CHECK(YouTubeTools(p.youtube_dir, [&hub](const HttpRequest& q) { return hub.get(q); }).prepare({}).error.empty());
     r = import_video(c, false, 0.5);
-    CHECK(r.result.state == LocalImportState::cancelled && r.seconds < 2 && fs::is_empty(p.scratch_dir));
+    CHECK(r.result.state == LocalImportState::cancelled && r.seconds < 2 && only_recording());
     std::this_thread::sleep_for(std::chrono::seconds(3));
     CHECK(!fs::exists(tmp / "survived"));
 

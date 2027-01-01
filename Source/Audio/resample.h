@@ -2,17 +2,20 @@
 #ifndef MM_AUDIO_RESAMPLE_H
 #define MM_AUDIO_RESAMPLE_H
 
-#include "Jobs/cancel_flag.h"
-#include "Protocol/frames.h"
+#include "Audio/stereo_source.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace mm {
 
-// Convert interleaved stereo float from one rate to another. The result has
-// exactly `out_frames` frames and starts at the same instant as the input.
-// Returns false and sets `err` when conversion is unavailable, comes up short or is cancelled.
+// `in` at another rate. The result has exactly `out_frames` frames and starts at the
+// same instant as the input. It fails when conversion is unavailable or comes up short.
+std::unique_ptr<StereoSource> resampled(std::unique_ptr<StereoSource> in, FrameRate from, FrameRate to,
+                                        FrameCount out_frames);
+
+// The same for audio in memory. Returns false and sets `err` when it fails or is cancelled.
 bool resample_stereo(const std::vector<float>& in, FrameRate from, FrameRate to,
                      FrameCount out_frames, std::vector<float>& out, std::string& err,
                      CancelFlag cancel = nullptr);

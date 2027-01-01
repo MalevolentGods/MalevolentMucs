@@ -37,7 +37,7 @@ public:
     void clear_youtube_link();
     const RightsConfirmation& youtube_rights() const { return rights_; }
 
-    std::function<void()> on_choose, on_use_damaged, on_cancel_import, on_separate, on_back;
+    std::function<void()> on_choose, on_use_damaged, on_cancel_import, on_separate, on_back, on_about;
     std::function<void(const std::string& model_id)> on_model, on_remove_model;
     std::function<void()> on_remove_gpu;
     std::function<void(int)> on_parts;
@@ -56,7 +56,7 @@ private:
     bool drag_over_ = false;
 
     TextBlock title_;
-    PillButton back_;
+    PillButton about_, back_;
     Monster monster_{Mood::open};
     TextBlock file_, info_, hint_;
     PillButton choose_, use_damaged_;

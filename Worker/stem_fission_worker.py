@@ -120,14 +120,115 @@ def pick_device(request, root):
         return next(candidate_devices())
 
 
+class StemFiles:
+    """The stems as interleaved stereo files, written as the audio is finished, so
+    that memory does not grow with the length of a recording."""
+
+    def __init__(self, work, names):
+        self.names = {name: f"{name}.f32" for name in names}
+        self.files = {name: open(work / file, "wb") for name, file in self.names.items()}
+
+    def write(self, name, block):
+        """Takes the next samples of a stem, as a tensor [2, samples]."""
+        import torch
+
+        if not block.isfinite().all():
+            raise Failure("INFERENCE_FAILED", f"invalid audio in {name}", "separate")
+        interleaved = block.T.contiguous().flatten()
+        data = bytearray(4 * interleaved.numel())
+        if data:
+            torch.frombuffer(data, dtype=torch.float32).copy_(interleaved)
+        self.files[name].write(data)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for file in self.files.values():
+            file.close()
+
+
+class Recording:
+    """The input file, [2, samples], read from the disk where it is needed."""
+
+    def __init__(self, path, frames):
+        if path.stat().st_size != 8 * frames:
+            raise Failure("INPUT_INVALID", "the audio does not match the request")
+        self.file = open(path, "rb")
+        self.frames = frames
+        for start in range(0, frames, 1 << 20):
+            if not self.read(start, min(frames, start + (1 << 20))).isfinite().all():
+                raise Failure("INPUT_INVALID", "the audio is not valid")
+
+    def read(self, start, end):
+        import torch
+
+        if start == end:
+            return torch.zeros(2, 0)
+        self.file.seek(8 * start)
+        data = bytearray(self.file.read(8 * (end - start)))
+        return torch.frombuffer(data, dtype=torch.float32).view(-1, 2).T.contiguous()
+
+    def reflected(self, start, end):
+        """The same, but the ends of the recording are mirrors."""
+        import torch
+
+        last = self.frames - 1
+        at = torch.arange(start, end).abs()
+        at = torch.where(at > last, 2 * last - at, at)
+        first = int(at.min())
+        return self.read(first, int(at.max()) + 1)[:, at - first]
+
+
+def separate_song(separator, recording, mode, work):
+    """StemSeparator.separate for both released models, with the same result, but
+    only the chunks that overlap are in memory. Returns the stem files."""
+    import torch
+    from stem_fission.pipeline import CHUNK_LENGTH
+
+    frames = recording.frames
+    hop = CHUNK_LENGTH // separator.overlap
+    margin = CHUNK_LENGTH - hop
+    padding = margin if frames > 2 * margin else 0  # the song is extended by reflection
+    length = frames + 2 * padding
+    made = [stem for stems in separator.separators for stem in stems]
+    names = ("vocals", "accompaniment") if mode == 2 else separator.stems
+    total = torch.zeros(len(made), 2, CHUNK_LENGTH)  # from `start` on
+    weight = torch.zeros(CHUNK_LENGTH)
+
+    with StemFiles(work, names) as files:
+        for start in range(0, padding + frames, hop):
+            end = min(start + CHUNK_LENGTH, length)
+            size = end - start
+            window = separator._window(size, first=start == 0, last=end == length)
+            chunk = recording.reflected(start - padding, end - padding)
+            total[..., :size] += (window * separator._separate_chunk(chunk.to(separator.device))).cpu()
+            weight[:size] += window.cpu()
+
+            # No later chunk reaches the samples before the next one starts.
+            done = hop if start + hop < padding + frames else size
+            skip = min(done, max(0, padding - start))
+            stop = max(skip, min(done, padding + frames - start))
+            if stop > skip:
+                estimates = total[..., skip:stop] / weight[skip:stop]
+                stems = dict(zip(made, estimates))
+                if separator.residual in separator.stems:
+                    at = start + skip - padding
+                    stems[separator.residual] = recording.read(at, at + stop - skip) - sum(stems.values())
+                if mode == 2:
+                    stems["accompaniment"] = stems["drums"] + stems["bass"] + stems["other"]
+                for name in names:
+                    files.write(name, stems[name])
+            total = torch.cat((total[..., hop:], torch.zeros_like(total[..., :hop])), -1)
+            weight = torch.cat((weight[hop:], torch.zeros(hop)))
+        return files.names
+
+
 def separate(request, work, root, device, cancelled, progress):
     import torch
 
     frames = int(request["frames"])
-    audio = torch.frombuffer(bytearray((work / request["input"]).read_bytes()), dtype=torch.float32)
-    if audio.numel() != 2 * frames or not audio.isfinite().all():
-        raise Failure("INPUT_INVALID", "the audio does not match the request")
-    waveform = audio.view(-1, 2).T.contiguous()
+    recording = Recording(work / request["input"], frames)
 
     if device == "cpu":
         torch.set_num_threads(max(1, int(request["threads"])))
@@ -141,7 +242,7 @@ def separate(request, work, root, device, cancelled, progress):
     for module in (*separator.encoder.blocks, *(l for s in separator.separators.values() for l in s.layers)):
         module.register_forward_pre_hook(check)
 
-    # Count the chunks that the pipeline will separate (StemSeparator._separate_song).
+    # Count the chunks that separate_song will separate.
     from stem_fission.pipeline import CHUNK_LENGTH
 
     hop = CHUNK_LENGTH // separator.overlap
@@ -166,22 +267,8 @@ def separate(request, work, root, device, cancelled, progress):
 
     separator._separate_chunk = counted
     progress("separate", 0, frames)
-    stems = separator.separate(waveform, RATE)
-
-    if request["mode"] == 2:
-        rest = stems["drums"] + stems["bass"] + stems["other"]
-        stems = {"vocals": stems["vocals"], "accompaniment": rest}
-    files = {}
-    for name, stem in stems.items():
-        check()
-        if stem.shape != (2, frames) or not stem.isfinite().all():
-            raise Failure("INFERENCE_FAILED", f"invalid audio in {name}", "separate")
-        files[name] = f"{name}.f32"
-        interleaved = stem.T.contiguous().flatten()
-        data = bytearray(4 * interleaved.numel())
-        torch.frombuffer(data, dtype=torch.float32).copy_(interleaved)
-        (work / files[name]).write_bytes(data)
-    return files
+    with torch.inference_mode():
+        return separate_song(separator, recording, request["mode"], work)
 
 
 def check_request(request):

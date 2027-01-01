@@ -5,6 +5,7 @@
 #define MM_APP_MAIN_CONTENT_H
 
 #include "App/app_controller.h"
+#include "App/ui/about_screen.h"
 #include "App/ui/panel_screens.h"
 #include "App/ui/setup_screen.h"
 #include "App/ui/model_dialog.h"
@@ -14,7 +15,7 @@
 
 namespace mm {
 
-enum class AppScreen { first_run, youtube_setup, setup, separating, failed, stems, exported, closing };
+enum class AppScreen { first_run, youtube_setup, setup, separating, failed, stems, exported, closing, about };
 
 class MainContent final : public juce::Component,
                           public juce::FileDragAndDropTarget {
@@ -32,6 +33,7 @@ public:
     AppScreen screen() const { return screen_; }
     void show(AppScreen s);
     void import_file(const juce::String& path);
+    void show_about();
 
     void resized() override;
 
@@ -44,6 +46,11 @@ public:
 private:
     juce::Component& component(AppScreen s);
     bool busy() const { return ctrl_.separating() || ctrl_.exporting(); }
+    // Something that closing the app would stop.
+    bool working() const { return busy() || ctrl_.setting_up() || importing_.isNotEmpty(); }
+    juce::String closing_text() const;
+    bool close_if_stopping();  // after a job ended; true when the app is closing
+    void leave_closing();      // the jobs that the closing screen asked about are done
     void refresh_setup();
     bool any_model(); // whether one is installed; chooses it if the current one is not
     void open_model(const std::string& id);
@@ -67,10 +74,11 @@ private:
     ui::StemsScreen stems_;
     ui::ExportedScreen exported_;
     ui::CloseScreen closing_;
+    ui::AboutScreen about_;
     ui::ModelDialog dialog_;
     std::string dialog_model_;
 
-    AppScreen before_closing_ = AppScreen::setup;
+    AppScreen before_closing_ = AppScreen::setup, before_about_ = AppScreen::setup;
     bool stopping_ = false;
     juce::String importing_, import_stage_, import_error_, notice_;
     RightsConfirmation youtube_rights_;

@@ -11,7 +11,8 @@ public:
         : Button(u8(e.display_name)), entry_(e),
           side_(e.download_bytes ? u8(size_text(*e.download_bytes)) : juce::String("Download"), PillButton::Kind::secondary, 14.0f) {
         setMouseClickGrabsKeyboardFocus(false);
-        sub_ = u8(e.parts_text) + (e.uses_python ? ", Python" : "");
+        sub_ = u8(e.parts_text) + ", " + u8(e.version);
+        setTooltip(u8(e.display_name) + ", version " + u8(e.version) + (e.uses_python ? ". Uses Python." : "."));
         setTitle(u8(e.display_name) + (e.uses_python ? ". Meta. " : ". Demucs. ") + u8(e.parts_text) + ". "
                  + (e.installed ? juce::String("Works offline.") : e.uses_python ? juce::String("Uses Python.") : u8(e.status) + "."));
         if (e.setting_up || (e.installed && !e.removable)) return;
@@ -66,7 +67,7 @@ private:
 
 SetupScreen::SetupScreen()
     : title_(display_font(36), col::cream, 1.448f),
-      back_("Back to stems", PillButton::Kind::secondary),
+      about_("About", PillButton::Kind::secondary), back_("Back to stems", PillButton::Kind::secondary),
       file_(display_font(21), col::cream, 1.448f),
       info_(body_font(16), col::mute),
       hint_(body_font(16), col::cream),
@@ -97,7 +98,7 @@ SetupScreen::SetupScreen()
     model_title_.set_text("Model");
     split_title_.set_text("Split into");
     device_title_.set_text("Run on");
-    bleed_note_.set_text("Parts are estimates, so some sound can bleed between them.");
+    bleed_note_.set_text("Parts can share some sound, or be almost silent.");
     folder_label_.set_text("Save in");
 
     youtube_link_.setTitle("YouTube link");
@@ -120,6 +121,7 @@ SetupScreen::SetupScreen()
 
     choose_.onClick = [this] { if (auto& f = s_.importing.isEmpty() ? on_choose : on_cancel_import) f(); };
     use_damaged_.onClick = [this] { if (on_use_damaged) on_use_damaged(); };
+    about_.onClick = [this] { if (on_about) on_about(); };
     back_.onClick = [this] { if (on_back) on_back(); };
     separate_.onClick = [this] { if (on_separate) on_separate(); };
     parts_.on_change = [this](int i) { if (on_parts) on_parts(i == 0 ? 4 : 2); };
@@ -130,7 +132,7 @@ SetupScreen::SetupScreen()
     folder_.on_change = [this](const juce::String& f) { if (on_folder) on_folder(f); };
 
     for (juce::Component* c : std::initializer_list<juce::Component*>{
-             &title_, &back_, &monster_, &file_, &info_, &hint_, &use_damaged_, &choose_, &youtube_title_, &youtube_link_,
+             &title_, &about_, &back_, &monster_, &file_, &info_, &hint_, &use_damaged_, &choose_, &youtube_title_, &youtube_link_,
              &youtube_import_, &youtube_rights_, &youtube_note_, &model_title_, &split_title_, &parts_,
              &device_title_, &device_, &remove_gpu_, &bleed_note_, &folder_label_, &folder_, &unlimited_, &notice_, &separate_})
         addAndMakeVisible(c);
@@ -266,7 +268,11 @@ void SetupScreen::resized() {
     // ---- left: title, monster, YouTube
     auto left = getLocalBounds().withWidth(left_width()).reduced(32, 24);
     auto title = left.removeFromTop(52);
+    about_.setBounds(title.removeFromRight(about_.ideal_width(16)).withSizeKeepingCentre(about_.ideal_width(16), 36));
+    title.removeFromRight(10);
     if (back_.isVisible()) back_.setBounds(title.removeFromRight(back_.ideal_width(16)).withSizeKeepingCentre(back_.ideal_width(16), 36));
+    title_.set_font(display_font(36));
+    if (title_.text_width() > title.getWidth()) title_.set_font(display_font(28)); // the smallest window with both buttons
     title_.setBounds(title);
 
     auto yt = left.removeFromBottom(129);

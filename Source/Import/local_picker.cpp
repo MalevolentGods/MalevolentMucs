@@ -3,11 +3,51 @@
 
 #include "Audio/decode.h"
 #include "Jobs/duration_policy.h"
+#include "Jobs/storage_check.h"
 
 #include <filesystem>
+#include <fstream>
+#include <vector>
 
 namespace mm {
 namespace fs = std::filesystem;
+
+DecodedFile::~DecodedFile() {
+    std::error_code ec;
+    if (!folder.empty()) fs::remove_all(folder, ec);
+}
+
+namespace {
+
+// Writes decoded audio as stereo. Leaves some of the disk free for everything else.
+class StereoWriter {
+public:
+    explicit StereoWriter(const fs::path& file) : file_(file), out_(file, std::ios::binary | std::ios::trunc) {}
+    bool write(const float* samples, std::size_t frames, int channels) {
+        if (channels == 1) {
+            stereo_.resize(frames * 2);
+            for (std::size_t i = 0; i < frames; ++i) stereo_[2 * i] = stereo_[2 * i + 1] = samples[i];
+            samples = stereo_.data();
+        }
+        const std::uint64_t bytes = frames * 2 * sizeof(float);
+        if (unchecked_ += bytes; unchecked_ >= kCheckEvery) {
+            unchecked_ = 0;
+            if (!storage_recheck_during_write(file_, kKeepFree)) return false;
+        }
+        out_.write(reinterpret_cast<const char*>(samples), static_cast<std::streamsize>(bytes));
+        return out_.good();
+    }
+    bool finish() { out_.close(); return !out_.fail(); }
+
+private:
+    static constexpr std::uint64_t kCheckEvery = 64u << 20, kKeepFree = 200u << 20;
+    fs::path file_;
+    std::ofstream out_;
+    std::vector<float> stereo_;
+    std::uint64_t unchecked_ = 0;
+};
+
+} // namespace
 
 bool can_choose_another(LocalImportState s) {
     // Every unusable-input state lets the user pick a different file (FR-002).
@@ -23,7 +63,7 @@ void accept_damaged(LocalImportResult& r) {
 }
 
 LocalImportResult import_local_file(const std::filesystem::path& path,
-                                    bool allow_unlimited, bool store,
+                                    bool allow_unlimited, const std::filesystem::path& folder,
                                     const std::atomic<bool>* cancel) {
     LocalImportResult out;
     std::error_code ec;
@@ -43,7 +83,27 @@ LocalImportResult import_local_file(const std::filesystem::path& path,
 
     out.display_name = path.filename().string();
 
-    DecodedTrack dt = decode_media(path, cancel);
+    std::shared_ptr<DecodedFile> audio;
+    std::optional<StereoWriter> writer;
+    if (!folder.empty()) {
+        fs::create_directories(folder, ec);
+        audio = std::make_shared<DecodedFile>();
+        audio->folder = folder;
+        writer.emplace(audio->file());
+    }
+    DecodedTrack dt = decode_media(path, cancel, [&](const float* samples, std::size_t frames, int channels) {
+        return !writer || writer->write(samples, frames, channels);
+    });
+    if (writer && !writer->finish() && dt.ok) {
+        dt.ok = false;
+        dt.error = DecodeError::not_stored;
+    }
+    writer.reset(); // closes the file, which Windows wants before it is deleted
+    if (dt.error == DecodeError::not_stored) {
+        out.state = LocalImportState::no_space;
+        out.reason = "The recording could not be stored for splitting. Free some disk space, then try again.";
+        return out;
+    }
     if (dt.error == DecodeError::cancelled) {
         out.state = LocalImportState::cancelled;
         out.reason = "Import cancelled.";
@@ -95,7 +155,7 @@ LocalImportResult import_local_file(const std::filesystem::path& path,
         // Unlimited: proceed, retaining resource checks (handled downstream).
     }
 
-    if (store) out.samples = std::move(dt.samples);
+    out.audio = std::move(audio);
     if (dt.damaged) {
         if (dt.expected_frames > dt.frames) out.expected_frames = dt.expected_frames;
         out.state = LocalImportState::damaged;

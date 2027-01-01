@@ -31,6 +31,11 @@ std::string size_text(std::uint64_t bytes) {
     return buf;
 }
 
+std::string version_text(const std::string& model_id, const std::string& version) {
+    if (model_id.find("-v1-") != std::string::npos) return "v1"; // `version` is the revision of the weights
+    return version.rfind(model_id + "-", 0) == 0 ? version.substr(model_id.size() + 1) : version;
+}
+
 std::string part_title(const std::string& label) {
     std::string s = label;
     if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));

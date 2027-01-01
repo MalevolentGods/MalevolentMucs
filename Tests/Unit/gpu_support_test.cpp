@@ -2,6 +2,7 @@
 // scripted uv and local files, and the fallback to the built-in engine when the
 // card's worker crashes. No network and no graphics card.
 #include "App/app_controller.h"
+#include "Audio/stereo_source.h"
 #include "Models/verify.h"
 #include "Platform/platform.h"
 #include "Platform/process.h"
@@ -174,7 +175,12 @@ int main() {
     in.sample_rate = 44100;
     in.decoded_frames = 44100;
     in.channels = 2;
-    in.samples.assign(88200, 0.25f);
+    auto audio = std::make_shared<DecodedFile>();
+    audio->folder = tmp / "recording";
+    fs::create_directories(audio->folder);
+    std::string problem;
+    CHECK(write_f32(*from_memory(std::vector<float>(88200, 0.25f)), audio->file(), problem));
+    in.audio = audio;
     app.accept_import(std::move(in), false);
     CHECK(app.has_recording());
     app.start_separation();

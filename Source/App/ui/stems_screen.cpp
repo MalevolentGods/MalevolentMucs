@@ -369,7 +369,7 @@ void StemsScreen::set_result(std::shared_ptr<const StemResult> r) {
 
     name_.set_text(u8(result_->source_name));
     info_.set_text(u8(duration_text(result_->frames, result_->rate)) + ", " + u8(rate_text(result_->rate)) + ", separated with "
-                   + u8(result_->model_name)
+                   + u8(result_->model_name) + " " + u8(result_->model_version)
                    + (!result_->device ? ""
                       : *result_->device == ComputeDevice::gpu ? " on the GPU"
                       : result_->requested_device == ComputeDevice::gpu ? " on the CPU, because the GPU failed"

@@ -2,6 +2,7 @@
 #include "Audio/ab_comparison.h"
 #include "Audio/audition_mix.h"
 #include "Audio/mix_table.h"
+#include "Audio/stereo_source.h"
 #include "Audio/waveforms.h"
 #include "Export/mix_render.h"
 
@@ -107,9 +108,13 @@ int main() {
     AuditionMix m3({"vocals","drums"});
     m3.set_gain("vocals", 0.4f);
     m3.set_gain("drums", 0.3f);
-    std::vector<StemBuffer> s3;
-    s3.push_back({"vocals", sine(500, 0.4f), 500});
-    s3.push_back({"drums",  sine(500, 0.3f), 500});
+    std::vector<std::pair<std::string, fs::path>> s3;
+    for (auto [label, level] : {std::pair{"vocals", 0.4f}, std::pair{"drums", 0.3f}}) {
+        const auto samples = sine(500, level);
+        std::string err;
+        s3.emplace_back(label, wd / (std::string(label) + ".f32"));
+        CHECK(write_f32(*from_memory(samples), s3.back().second, err));
+    }
 
     MixRenderRequest req;
     req.mix = &m3;

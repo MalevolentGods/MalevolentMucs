@@ -4,12 +4,29 @@ The app runs on Apple silicon with macOS 14 or newer. It carries its FFmpeg libr
 `Contents/Frameworks` and needs nothing from this folder or from Homebrew. The Balanced
 model is not part of the app: it offers to download it.
 
-    cmake -S . -B build/mac -DCMAKE_BUILD_TYPE=Release -DMM_ENABLE_ENGINE=ON -DMM_ENABLE_BLAS=ON
-    cmake --build build/mac -j 8
+    cmake --preset mac-arm64
+    cmake --build --preset mac-arm64 -j 8
+    ctest --preset mac-arm64
 
-The app is `build/mac/Source/App/mm_app_artefacts/Release/Malevolent Mucs.app`. Its
-signature is ad hoc, so on another Mac the user has to allow it in System Settings,
-Privacy & Security, the first time.
+The last command runs the quick tests. For every test, set `MM_MODEL_ROOT` to the folder with
+the Balanced model and run `ctest --test-dir build/mac-arm64`.
+
+The app is `build/mac-arm64/Source/App/mm_app_artefacts/Release/Malevolent Mucs.app`.
+
+## Package
+
+    (cd build/mac-arm64 && cpack)
+
+makes `Malevolent-Mucs-<version>-mac-arm64.dmg`, a disk image with the app and a link to
+Applications. By default its signature is ad hoc, so on another Mac the user has to allow
+the app in System Settings, Privacy & Security, the first time. With a paid Apple
+Developer account, configure with `-DMM_SIGN_IDENTITY="Developer ID Application: ..."`,
+then notarize the disk image with `xcrun notarytool submit --wait` and attach the result
+with `xcrun stapler staple`. Nobody has tried that part yet.
+
+Before giving a package to others, configure with `-DMM_SOURCE_URL=https://...`, the
+address of the source code of that version. The About screen shows it (JUCE's AGPL asks
+for the source). `Packaging/licences/licences.cmake` collects the licences for that screen.
 
 ## FFmpeg
 

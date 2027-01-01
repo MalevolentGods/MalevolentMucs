@@ -9,7 +9,12 @@ using ui::u8;
 
 namespace {
 constexpr AppScreen kScreens[] = {AppScreen::first_run, AppScreen::youtube_setup, AppScreen::setup, AppScreen::separating,
-                                  AppScreen::failed, AppScreen::stems, AppScreen::exported, AppScreen::closing};
+                                  AppScreen::failed, AppScreen::stems, AppScreen::exported, AppScreen::closing, AppScreen::about};
+
+juce::String model_version(const AppController& c) {
+    const auto* e = c.catalog().find_id(c.selected_model());
+    return e ? u8(version_text(e->id, e->version)) : juce::String();
+}
 
 juce::String stage_text(const ImportProgress& p) {
     const auto percent = p.total ? ", " + juce::String(p.percent()) + "%" : u8("…");
@@ -46,6 +51,8 @@ MainContent::MainContent(AppController& ctrl)
     setup_.on_cancel_import = [this] { ctrl_.cancel_import(); };
     setup_.on_separate = [this] { begin_separation(); };
     setup_.on_back = [this] { show(AppScreen::stems); };
+    setup_.on_about = [this] { show_about(); };
+    about_.on_back = [this] { show(before_about_); };
     setup_.on_model = [this](const std::string& id) { open_model(id); };
     setup_.on_remove_model = [this](const std::string& id) {
         dialog_model_ = id;
@@ -142,7 +149,9 @@ MainContent::MainContent(AppController& ctrl)
         closing_.set_stopping();
         ctrl_.cancel();
         ctrl_.cancel_export();
-        if (!busy() && on_quit) on_quit();
+        ctrl_.cancel_import();
+        ctrl_.cancel_model_setup();
+        close_if_stopping();
     };
 
     // The window may be closed before a queued callback runs: hold it weakly.
@@ -204,6 +213,7 @@ juce::Component& MainContent::component(AppScreen s) {
         case AppScreen::stems:      return stems_;
         case AppScreen::exported:   return exported_;
         case AppScreen::closing:    return closing_;
+        case AppScreen::about:      return about_;
         case AppScreen::setup:      break;
     }
     return setup_;
@@ -230,6 +240,12 @@ void MainContent::resized() {
     dialog_.setBounds(getLocalBounds());
 }
 
+void MainContent::show_about() {
+    if (screen_ == AppScreen::about || screen_ == AppScreen::closing) return;
+    before_about_ = screen_;
+    show(AppScreen::about);
+}
+
 // ---- models --------------------------------------------------------------------
 
 void MainContent::open_model(const std::string& id) {
@@ -251,6 +267,7 @@ void MainContent::open_model(const std::string& id) {
 }
 
 void MainContent::setup_done(const std::string& id, const SetupResult& r) {
+    if (close_if_stopping()) return;
     const auto name = u8(AppController::model_name(id));
     if (dialog_.view() == ui::ModelDialog::View::running) {
         if (r.ok) dialog_.show_ready(name);
@@ -261,6 +278,7 @@ void MainContent::setup_done(const std::string& id, const SetupResult& r) {
     }
     if (r.ok && id == AppController::kGpuSupportId) ctrl_.set_device(ComputeDevice::gpu);
     else if (r.ok) any_model(); // the first one is chosen without asking
+    leave_closing();
     if (screen_ == AppScreen::setup) refresh_setup();
 }
 
@@ -327,6 +345,7 @@ void MainContent::import_youtube() {
 void MainContent::imported(LocalImportResult& r) {
     const auto name = from_youtube_ && !r.display_name.empty() ? u8(r.display_name) : importing_;
     importing_ = {};
+    if (close_if_stopping()) return;
     if (r.state != LocalImportState::over_default_limit) over_limit_path_ = {};
     if (r.ok) {
         ctrl_.accept_import(std::move(r), unlimited_);
@@ -349,6 +368,7 @@ void MainContent::imported(LocalImportResult& r) {
         // The part in brackets is the decoder's own wording.
         import_error_ = name + ": " + u8(r.reason).upToFirstOccurrenceOf(" (", false, false);
     }
+    leave_closing();
     if (screen_ == AppScreen::setup) refresh_setup();
 }
 
@@ -382,14 +402,14 @@ void MainContent::begin_separation() {
     damaged_ = {};
     const auto& r = ctrl_.review();
     separating_.start(u8(r.source_name) + ", " + u8(r.duration_text()) + ". Splitting into " + juce::String(r.mode)
-                          + " parts with " + u8(AppController::model_name(r.model_key)) + " on the "
+                          + " parts with " + u8(AppController::model_name(r.model_key)) + " " + model_version(ctrl_) + " on the "
                           + (ctrl_.job_device() == ComputeDevice::gpu ? "GPU." : "CPU."), ctrl_.has_stems());
     show(AppScreen::separating);
     ctrl_.start_separation();
 }
 
 void MainContent::separation_ended(bool ok, const juce::String& message) {
-    if (stopping_) { if (on_quit) on_quit(); return; }
+    if (close_if_stopping()) return;
     if (ok) { show(AppScreen::stems); return; }
     if (ctrl_.last_outcome() == JobOutcome::cancelled) {
         notice_ = "Cancelled. Nothing was saved from that attempt.";
@@ -403,7 +423,7 @@ void MainContent::separation_ended(bool ok, const juce::String& message) {
 // ---- export ------------------------------------------------------------------
 
 void MainContent::export_ended(const ExportOutcome& o) {
-    if (stopping_) { if (on_quit) on_quit(); return; }
+    if (close_if_stopping()) return;
     stems_.set_exporting(false);
     if (o.ok) {
         exported_folder_ = o.folder;
@@ -417,15 +437,35 @@ void MainContent::export_ended(const ExportOutcome& o) {
 
 // ---- closing -----------------------------------------------------------------
 
+juce::String MainContent::closing_text() const {
+    juce::StringArray stops;
+    if (ctrl_.exporting()) stops.add("the export");
+    if (ctrl_.separating()) stops.add("the separation of " + u8(ctrl_.review().source_name));
+    if (importing_.isNotEmpty()) stops.add(from_youtube_ ? juce::String("the YouTube import") : "opening " + importing_);
+    const bool lost = !stops.isEmpty();
+    if (ctrl_.setting_up()) stops.add("getting " + u8(AppController::model_name(ctrl_.setup_model_id())));
+    return "Closing now stops " + stops.joinIntoString(" and ") + "."
+         + (lost ? (busy() ? " Nothing from this attempt is kept." : " Nothing from it is kept.") : "")
+         + (ctrl_.setting_up() ? juce::String(lost ? " The download" : " It") + " can go on the next time you open the app." : juce::String());
+}
+
+bool MainContent::close_if_stopping() {
+    if (!stopping_) return false;
+    if (!working() && on_quit) on_quit();
+    return true;
+}
+
+void MainContent::leave_closing() {
+    if (screen_ != AppScreen::closing) return;
+    if (working()) { closing_.set_job(closing_text(), ctrl_.separating()); return; }
+    show(before_closing_ == AppScreen::first_run && any_model() ? AppScreen::setup : before_closing_);
+}
+
 bool MainContent::request_close() {
-    if (!busy()) return true;
+    if (!working()) return true;
     if (screen_ != AppScreen::closing) {
         before_closing_ = screen_;
-        const bool exporting = ctrl_.exporting();
-        closing_.set_job(exporting ? juce::String("Closing now stops the export. Nothing from it is kept.")
-                                   : "Closing now stops the separation of " + u8(ctrl_.review().source_name)
-                                         + ". Nothing from this attempt is kept.",
-                         !exporting);
+        closing_.set_job(closing_text(), ctrl_.separating());
         show(AppScreen::closing);
     }
     return false;
