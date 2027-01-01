@@ -581,11 +581,21 @@ std::shared_ptr<const StemResult> AppController::result() const {
     return result_;
 }
 
-int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores) {
-    // Each window takes about 2 GB on the processor, so half of the memory stays
-    // free. Beyond half of the logical cores, or eight, it gets no faster.
-    const auto by_memory = static_cast<int>(memory_bytes >> 32);
-    return std::clamp(std::min(by_memory, static_cast<int>(cores / 2)), 1, 8);
+int AppController::windows_at_once(std::uint64_t memory_bytes, unsigned cores, std::uint64_t available_bytes) {
+    // Each window takes about 2 GB on the processor. The first 8 GB of a computer
+    // are left to everything else, and one window comes with each 4 GB above
+    // them: 2 windows with 16 GB, 6 with 32 GB. Beyond half of the logical cores,
+    // or eight, it gets no faster.
+    constexpr std::uint64_t kGiB = 1ull << 30;
+    // A computer reports a little less than it has, so round.
+    const auto total = static_cast<int>((memory_bytes + kGiB / 2) / kGiB);
+    int windows = std::min((total - 8) / 4, static_cast<int>(cores / 2));
+    // Nor more than fit in what is free now, so that the computer does not swap.
+    if (available_bytes) {
+        const std::uint64_t spare = available_bytes > 2 * kGiB ? available_bytes - 2 * kGiB : 0;
+        windows = std::min<int>(windows, static_cast<int>(std::min<std::uint64_t>(spare / (kGiB * 21 / 10), 8)));
+    }
+    return std::clamp(windows, 1, 8);
 }
 
 ComputeDevice AppController::job_device() const {
@@ -628,7 +638,8 @@ void AppController::start_separation() {
     const ModelEntry* e = catalog_.find_id(req.model_key);
     req.revision = e ? e->version : "";
     req.mode = e ? e->modes.back() : 4; // the engine always makes every part; two parts are combined here
-    req.threads = windows_at_once(detect_host(paths_.scratch_dir).memory_bytes, std::thread::hardware_concurrency());
+    const auto computer = detect_host(paths_.scratch_dir);
+    req.threads = windows_at_once(computer.memory_bytes, std::thread::hardware_concurrency(), computer.available_memory_bytes);
     req.shift_frames = 0;
     req.device = job_device();
     if (find_demucs_model(req.model_key)) {
