@@ -1,13 +1,13 @@
 <!--
 Sync Impact Report
-Version change: 3.0.0 → 3.1.0 (2026-12-31: the optional Python installation now also
-covers graphics card splitting with the Demucs models on Windows)
-Earlier: 2.0.0 → 3.0.0 (Python allowed for Stem Fission only)
-Modified sections: Architecture and Dependencies.
+Version change: 3.1.0 → 3.2.0 (2027-01-01: a free release may offer the Demucs weights as
+optional downloads although their licence is unclear)
+Earlier: 3.0.0 → 3.1.0 (optional Python also for graphics card splitting on Windows)
+Modified sections: IV. Content rights and distribution.
 Added or removed sections: none.
-Reason: The built-in engine has no GPU path on Windows. The maintainer asked for an
-optional install of GPU-enabled PyTorch, managed like Stem Fission's.
-Migration: None. CPU splitting still runs without Python.
+Reason: Nobody has stated clear terms for the weights. The maintainer accepted the
+remaining risk for an app that stays free and open source.
+Migration: None. The downloads and the licence warning are in the app already.
 Deferred TODOs: none.
 Remove this temporary report after review and before committing.
 -->
@@ -57,8 +57,11 @@ Diagnostics MUST exclude credentials, signed URLs, and media content.
 Before bundling or offering a download, maintainers MUST record the origin, version,
 permitted use, redistribution terms, and required notices for each component and model.
 Model weights MUST be reviewed separately from inference code, including after format
-conversion. Unresolved permissions block the affected distribution channel. Downloaded
-models MUST pass integrity verification against a trusted manifest before activation.
+conversion. Unresolved permissions block the affected distribution channel, with one
+exception: a free release MAY offer the Demucs weights as an optional download. They MUST
+stay out of the repository, the packages and our own hosting, and the app MUST show that
+their licence is unclear before the download. Charging for the app ends this exception.
+Downloaded models MUST pass integrity verification against a trusted manifest before activation.
 
 ### V. Native platform evidence
 
@@ -124,4 +127,4 @@ ratification date and update the amendment date and version on adoption. Increme
 for incompatible changes or removal of a principle, MINOR for new principles or materially
 expanded guidance, and PATCH for clarifications that leave obligations unchanged.
 
-**Version**: 3.1.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-31
+**Version**: 3.2.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2027-01-01

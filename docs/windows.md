@@ -19,7 +19,6 @@ tests that split audio with the real model.
 
 `python build_support/release.py v0.1.0` makes the installer and a zip file of that folder in
 `build/releases` (docs/releasing.md). They are not signed, so Windows warns before they start.
-Set `MM_SOURCE_URL` as `docs/macos.md` describes before giving them to others.
 
 ## Dependencies
 

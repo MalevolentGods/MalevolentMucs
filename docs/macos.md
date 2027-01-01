@@ -24,9 +24,8 @@ Developer account, configure with `-DMM_SIGN_IDENTITY="Developer ID Application:
 then notarize the disk image with `xcrun notarytool submit --wait` and attach the result
 with `xcrun stapler staple`. Nobody has tried that part yet.
 
-Releases made on GitHub set `MM_SOURCE_URL`, the address of the source code of that
-version. Set it yourself before giving another build to others. The About screen shows it (JUCE's AGPL asks
-for the source). The app is under the AGPL, version 3 (`LICENSE`). `Packaging/licences/licences.cmake` collects the licences for that screen.
+`MM_SOURCE_URL` is the address of the source code, and packages link to their own version.
+The About screen shows it (JUCE's AGPL asks for the source), so publish the code of any build you give to others. The app is under the AGPL, version 3 (`LICENSE`). `Packaging/licences/licences.cmake` collects the licences for that screen.
 
 ## FFmpeg
 

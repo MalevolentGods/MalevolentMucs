@@ -221,8 +221,9 @@ def windows_package(payload, work, prefix, version, source_url):
 def main(work, ref):
     if ref != "test":
         check_tag(ref)
-    repository = os.environ.get("GITHUB_REPOSITORY")
-    source_url = f"https://github.com/{repository}/tree/{ref}" if repository and ref != "test" else ""
+    source_url = "https://github.com/MalevolentGods/MalevolentMucs"
+    if ref != "test":
+        source_url += f"/tree/{ref}"
     if not MAC:
         use_visual_studio()
     get_dependencies(work)

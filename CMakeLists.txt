@@ -36,7 +36,7 @@ option(MM_ENABLE_METAL "Build the Apple GPU path of the inference adapter (macOS
 option(MM_ENABLE_AVX2 "Use AVX2 in the inference adapter (Windows x64)" ON)
 option(MM_ENABLE_QUALIFICATION "Build qualification/engine test group (requires model artifacts)" OFF)
 option(MM_BUILD_TESTS "Build the test suites" ON)
-set(MM_SOURCE_URL "" CACHE STRING "Where users find the source code of this version; shown in About (AGPL)")
+set(MM_SOURCE_URL "https://github.com/MalevolentGods/MalevolentMucs" CACHE STRING "Where users find the source code of this version; shown in About (AGPL)")
 set(MM_SIGN_IDENTITY "-" CACHE STRING "macOS signing identity, such as 'Developer ID Application: ...'; - signs ad hoc")
 
 set(MM_DEPENDS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/deps" CACHE PATH
