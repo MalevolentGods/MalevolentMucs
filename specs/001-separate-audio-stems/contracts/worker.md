@@ -25,10 +25,24 @@ fixture and the optional cancellation request.
 
 `input` is a basename for headerless little-endian interleaved stereo float32.
 Require exactly frames × 8 bytes, finite samples, a matching verified installed
-model key and sample rate, compatible mode 2, 4 or 6, a positive bounded thread
-budget and an engine-specific shift. For HTDemucs use 44100 Hz and 0–22050 shift
+model key and sample rate, a compatible mode from the model's advertised modes
+(current engines advertise 2 or 4; Extended advertises 2 or 6), a positive bounded thread budget and an
+engine-specific shift. On the CPU, Demucs splits `threads` windows at the same time, 2 GB or more
+each, with the same result for every value. For HTDemucs use 44100 Hz and 0–22050 shift
 frames. The example revisions illustrate protocol semantics.
 Resolve only catalog-approved keys. The worker never accepts a URL or export path.
+
+`device` is optional: `"gpu"` or `"cpu"`, default `"cpu"`. Reject other values. An
+engine that cannot use the GPU, or loses it during a job, continues on the CPU, so a
+GPU problem never fails a job. The exception is Stem Fission running out of memory:
+it needs even more on the CPU, so it reports `RESOURCE_LIMIT`. `complete` then carries the device that finished the job.
+
+On Windows the built-in engine has no GPU path. With GPU support installed, a `"gpu"`
+request for a Demucs model goes to `demucs_gpu_worker.py`, which speaks this protocol
+and has no CPU path of its own. When it ends any other way than `complete` or a
+cancel, a crash included, the host sends the job to `mm-worker` with `"cpu"`.
+Stem Fission on an AMD card goes the same way: `stem_fission_worker.py --device cuda`
+first, then the ordinary Stem Fission worker on the CPU.
 
 ### Stem Fission dispatch
 

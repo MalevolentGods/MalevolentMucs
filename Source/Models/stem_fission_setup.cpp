@@ -1,0 +1,321 @@
+// stem_fission_setup.cpp - optional Python runtime and weights for Stem Fission.
+#include "Models/stem_fission_setup.h"
+
+#include "Models/setup_run.h"
+#include "Models/gpu_support.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
+namespace mm {
+namespace fs = std::filesystem;
+namespace {
+
+constexpr std::uint64_t kMB = 1000 * 1000, kGB = 1000 * kMB;
+constexpr const char* kStemFissionCommit = "68b464ecb92f6d6b60747e52a46279b77e401db5";
+
+#if defined(_WIN32)
+constexpr HostOs kThisOs = HostOs::windows;
+#elif defined(__APPLE__)
+constexpr HostOs kThisOs = HostOs::macos;
+#else
+constexpr HostOs kThisOs = HostOs::other;
+#endif
+
+// Python, PyTorch and uv. Measured from the pinned macOS files. PyTorch on
+// Windows is similar without an NVIDIA card and gigabytes larger with one.
+constexpr std::uint64_t kRuntimeDownload = 190 * kMB;
+constexpr std::uint64_t kRuntimeDisk = 1500 * kMB;       // with room for unpacking
+constexpr std::uint64_t kWindowsRuntimeDisk = 10 * kGB;
+
+// Installed memory for a separation and the system. Measured on an Apple GPU:
+// Small peaks at 9 to 10 GB and Large at 13 GB.
+std::uint64_t memory_needed(const ModelEntry& m) {
+    return m.family == EngineFamily::stem_fission_large ? 24 * kGB : 16 * kGB;
+}
+
+int major(const std::string& version) { return std::atoi(version.c_str()); }
+
+} // namespace
+
+// ---- host --------------------------------------------------------------------
+
+HostSystem detect_host(const fs::path& root) {
+    HostSystem h;
+    h.os = kThisOs;
+#if defined(__APPLE__)
+    char version[64] = {};
+    std::size_t size = sizeof version;
+    if (::sysctlbyname("kern.osproductversion", version, &size, nullptr, 0) == 0) h.os_version = version;
+    int arm = 0;
+    size = sizeof arm;
+    h.supported_cpu = ::sysctlbyname("hw.optional.arm64", &arm, &size, nullptr, 0) == 0 && arm == 1;
+    std::uint64_t memory = 0;
+    size = sizeof memory;
+    if (::sysctlbyname("hw.memsize", &memory, &size, nullptr, 0) == 0) h.memory_bytes = memory;
+#elif defined(_WIN32)
+    SYSTEM_INFO si{};
+    ::GetNativeSystemInfo(&si);
+    h.supported_cpu = si.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64;
+    MEMORYSTATUSEX ms{};
+    ms.dwLength = sizeof ms;
+    if (::GlobalMemoryStatusEx(&ms)) {
+        h.memory_bytes = ms.ullTotalPhys;
+        h.available_memory_bytes = ms.ullAvailPhys;
+    }
+    wchar_t build[16] = {};
+    DWORD bytes = sizeof build;
+    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber",
+                       RRF_RT_REG_SZ, nullptr, build, &bytes) == ERROR_SUCCESS) {
+        const long n = std::wcstol(build, nullptr, 10);
+        h.os_version = n >= 22000 ? "11" : n >= 17763 ? "10" : "8";
+    }
+    // The newest of the runtime files that PyTorch loads.
+    wchar_t dir[MAX_PATH];
+    const UINT n = ::GetSystemDirectoryW(dir, MAX_PATH);
+    std::error_code found;
+    h.gpus = detect_gpus();
+    h.has_vc_runtime = fs::exists(fs::path(std::wstring(dir, n)) / "msvcp140_atomic_wait.dll", found);
+#endif
+    // The folder may not exist yet: ask about the nearest one that does.
+    std::error_code ec;
+    for (fs::path p = root; !p.empty(); p = p.parent_path()) {
+        const auto space = fs::space(p, ec);
+        if (!ec) { h.free_disk_bytes = space.available; break; }
+        if (p == p.parent_path()) break;
+    }
+    return h;
+}
+
+// ---- sources -----------------------------------------------------------------
+
+StemFissionSources StemFissionSources::for_host(HostOs os) {
+    StemFissionSources s;
+    const std::string uv = "https://github.com/astral-sh/uv/releases/download/0.11.32/";
+    if (os == HostOs::macos) {
+        s.uv_url = uv + "uv-aarch64-apple-darwin.tar.gz";
+        s.uv_sha256 = "ed336d0ba49db8ef89b2b41fffa372ce63bd032f22a56f001c265891aec32829";
+        s.uv_bytes = 22510462;
+    } else if (os == HostOs::windows) {
+        s.uv_url = uv + "uv-x86_64-pc-windows-msvc.zip";
+        s.uv_sha256 = "acfde570451cfdb8689fa159a138ee805ba4e241c466432750302c86254b0984";
+        s.uv_bytes = 25726255;
+    }
+    s.python_version = "3.12.13";
+    s.package_url = std::string("https://github.com/facebookresearch/stem-fission/archive/") + kStemFissionCommit + ".zip";
+    s.runtime_id = std::string("python-3.12.13 torch-2.16.0 stem-fission-") + kStemFissionCommit;
+    return s;
+}
+
+// ---- paths -------------------------------------------------------------------
+
+StemFissionSetup::StemFissionSetup(fs::path root, fs::path worker_dir)
+    : root_(std::move(root)), worker_dir_(std::move(worker_dir)), sources_(StemFissionSources::for_host(kThisOs)) {}
+
+fs::path StemFissionSetup::python() const {
+#if defined(_WIN32)
+    return root_ / "env" / "Scripts" / "python.exe";
+#else
+    return root_ / "env" / "bin" / "python";
+#endif
+}
+
+fs::path StemFissionSetup::worker_script() const { return worker_dir_ / "stem_fission_worker.py"; }
+fs::path StemFissionSetup::model_dir(const ModelEntry& m) const { return root_ / "models" / m.id; }
+
+bool StemFissionSetup::runtime_installed() const {
+    std::error_code ec;
+    return fs::exists(python(), ec) && read_text(root_ / "env-ready") == sources_.runtime_id;
+}
+
+bool StemFissionSetup::installed(const ModelEntry& m) const {
+    const auto dir = model_dir(m);
+    if (!runtime_installed() || read_text(dir / "ready") != m.version) return false;
+    return std::all_of(m.files.begin(), m.files.end(),
+                       [&](const CatalogFile& f) { return size_of(dir / f.name) == f.bytes; });
+}
+
+bool StemFissionSetup::gpu_works(const ModelEntry& m) const {
+    return read_text(model_dir(m) / "device.txt") != "cpu";
+}
+
+// ---- requirements --------------------------------------------------------------
+
+SetupPlan StemFissionSetup::plan(const ModelEntry& m, const HostSystem& h) const {
+    using State = SetupCheck::State;
+    SetupPlan p;
+    const bool windows = h.os == HostOs::windows;
+    const bool runtime = runtime_installed();
+    const std::string computer = windows ? "PC" : "Mac";
+
+    std::uint64_t model_left = 0;
+    for (auto& f : m.files) model_left += bytes_missing(model_dir(m) / f.name, f.bytes);
+    p.download_bytes = model_left + (runtime ? 0 : kRuntimeDownload);
+    p.disk_bytes = model_left + (runtime ? 200 * kMB : windows ? kWindowsRuntimeDisk : kRuntimeDisk);
+
+    bool ok = true;
+    auto add = [&](State s, std::string label, std::string text) {
+        if (s == State::problem) ok = false;
+        p.checks.push_back({s, std::move(label), std::move(text), {}});
+    };
+
+    const bool version_ok = windows ? major(h.os_version) >= 10 : h.os == HostOs::macos && major(h.os_version) >= 14;
+    add(version_ok && h.supported_cpu ? State::ok : State::problem, "System",
+        windows ? "Windows 10 or 11 on a 64-bit Intel or AMD processor."
+                : "macOS 14 or newer on Apple silicon." + (h.os_version.empty() ? "" : " This Mac has macOS " + h.os_version + "."));
+
+    add(State::ok, "Python", runtime ? "Already set up." : "Python 3.12 and PyTorch, added for you in the app’s own folder.");
+
+    if (windows && !h.has_vc_runtime) {
+        add(State::problem, "Visual C++", "PyTorch needs Microsoft’s free Visual C++ runtime. Install it, then open this again.");
+        p.checks.back().link = "https://aka.ms/vs/17/release/vc_redist.x64.exe";
+    } else if (windows) {
+        add(State::ok, "Visual C++", "Microsoft’s Visual C++ runtime. This PC has it.");
+    }
+
+    std::string download = size_words(p.download_bytes) + (runtime ? " from Hugging Face. No account needed." : " from GitHub, PyPI and Hugging Face. No account needed.");
+    if (windows && !runtime)
+        download = size_words(p.download_bytes) + " from GitHub, PyPI, pytorch.org and Hugging Face, plus a few GB with an NVIDIA card. No account needed.";
+    add(State::ok, "Download", download);
+
+    add(h.free_disk_bytes >= p.disk_bytes ? State::ok : State::problem, "Disk space",
+        size_words(p.disk_bytes) + " free during setup. This " + computer + " has " + size_words(h.free_disk_bytes) + ".");
+
+    const auto memory = memory_needed(m);
+    // Installed memory is counted in binary units: a "16 GB" machine has 17.2e9 bytes.
+    std::string mem = std::to_string(memory / kGB) + " GB or more.";
+    if (h.memory_bytes) mem += " This " + computer + " has " + std::to_string(h.memory_bytes >> 30) + " GB.";
+    const bool enough = h.memory_bytes == 0 || (h.memory_bytes >> 30) >= memory / kGB;
+    if (!enough) mem += " Splitting may be very slow or fail.";
+    add(enough ? State::ok : State::warning, "Memory", mem);
+
+    // Measured with a 4-minute song on an M5 Ultra with 80 GPU cores: Small 9 s, Large 9 min.
+    const bool large = m.family == EngineFamily::stem_fission_large;
+    add(State::ok, "Speed",
+        windows ? "Fastest with an NVIDIA card. Much slower without one."
+        : large ? "About 10 minutes for a 4-minute song on an M5 Ultra. Much longer on smaller chips."
+                : "About 10 seconds for a 4-minute song on an M5 Ultra. Longer on smaller chips.");
+
+    p.about = std::string(large ? "Meta’s newer splitting model, in its largest and slowest version. "
+                                : "Meta’s newer splitting model, in its smaller and faster version. ")
+            + "It runs on Python, which the Demucs models don’t need. The app gets everything for you.";
+    p.footer = "After setup it works without internet. Everything stays in one folder, and you can remove it "
+               "from the model list. Free to use under the MIT licence, by Meta and PupuM2D.";
+    p.can_install = ok;
+    return p;
+}
+
+// ---- installation --------------------------------------------------------------
+
+namespace {
+
+struct Install {
+    const StemFissionSetup& setup;
+    const fs::path& worker_dir;
+    SetupRun run;
+
+    bool runtime() {
+        const auto& s = run.sources;
+        const auto& root = run.root;
+        std::error_code ec;
+        fs::remove(root / "env-ready", ec);
+
+        // Graphics card support may already live in this environment: keep it.
+        const bool shared = fs::exists(root / "graphics", ec) && fs::exists(run.python(), ec);
+        if (!run.prepare(!shared)) return false;
+
+        run.report(SetupStep::packages, 0, 0);
+        std::vector<std::string> packages{"-r", path_utf8(worker_dir / "stem_fission_requirements.txt")};
+#if defined(_WIN32)
+        // Picks PyTorch's build for the graphics card. It is a different file for
+        // each card, so only the versions are pinned, not the hashes.
+        packages.insert(packages.end(), {"--no-verify-hashes", "--torch-backend", "auto"});
+#else
+        packages.push_back("--require-hashes");
+#endif
+        if (!run.pip(packages))
+            return run.fail("Could not install PyTorch. Check the internet connection and disk space, then try again.");
+        if (!run.pip({"--no-deps", s.package_url}))
+            return run.fail("Could not install Stem Fission. Check the internet connection, then try again.");
+
+        fs::remove_all(root / "cache", ec);
+        fs::remove_all(root / "tools", ec);
+        if (!write_text(root / "env-ready", s.runtime_id)) return run.fail("Could not finish the Python setup.", false);
+        return true;
+    }
+
+    bool model(const ModelEntry& m) {
+        const auto dir = setup.model_dir(m);
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        fs::remove(dir / "ready", ec);
+        std::uint64_t before = 0;
+        for (auto& f : m.files) {
+            run.report(SetupStep::model, before, m.total_bytes);
+            if (!run.download({m.download_reference + f.name, dir / f.name, f.bytes, f.sha256, "the model"},
+                          SetupStep::model, before, m.total_bytes))
+                return false;
+            before += f.bytes;
+        }
+        return true;
+    }
+
+    bool check(const ModelEntry& m) {
+        run.report(SetupStep::check, 0, 0);
+        const auto dir = setup.model_dir(m);
+        const auto r = run.run({path_utf8(setup.python()), "-I", path_utf8(setup.worker_script()), "--model-root",
+                            path_utf8(dir), "--self-test", m.id}, {});
+        if (!r.ok()) return run.fail("Everything is downloaded, but Stem Fission did not start on this computer.");
+        if (!write_text(dir / "ready", m.version)) return run.fail("Could not finish the setup.", false);
+        return true;
+    }
+};
+
+} // namespace
+
+SetupResult StemFissionSetup::install(const ModelEntry& m, const HostSystem& host,
+                                      const std::function<void(const SetupProgress&)>& on_progress,
+                                      const std::function<bool()>& cancelled) const {
+    Install steps{*this, worker_dir_, SetupRun{root_, sources_, on_progress, cancelled}};
+    auto& run = steps.run;
+    for (auto& c : plan(m, host).checks)
+        if (c.state == SetupCheck::State::problem) {
+            run.result.message = "This computer can’t run it yet. " + c.label + ": " + c.text;
+            return run.result;
+        }
+    std::error_code ec;
+    fs::create_directories(root_, ec);
+    if (ec) { run.result.message = "Could not create " + path_utf8(root_) + "."; return run.result; }
+    run.result.ok = (runtime_installed() || steps.runtime()) && steps.model(m) && steps.check(m);
+    return run.result;
+}
+
+std::string StemFissionSetup::remove(const ModelEntry& m) const {
+    std::error_code ec, first;
+    auto drop = [&](const fs::path& p) { fs::remove_all(p, ec); if (ec && !first) first = ec; };
+    // Without its marker, a half-removed model is never offered as installed.
+    fs::remove(model_dir(m) / "ready", ec);
+    drop(model_dir(m));
+    fs::remove(root_ / "models", ec); // only when empty
+    if (!fs::exists(root_ / "models", ec) && fs::exists(root_ / "graphics", ec)) {
+        // Graphics card support uses the same environment.
+        for (const char* name : {"env-ready", "cache", "tools", "setup.log"}) drop(root_ / name);
+    } else if (!fs::exists(root_ / "models", ec)) {
+        for (const char* name : {"env-ready", "env", "python", "cache", "tools", "setup.log"}) drop(root_ / name);
+        fs::remove(root_, ec);
+    }
+    return first ? "Some files could not be removed from " + path_utf8(root_) + ": " + first.message() : "";
+}
+
+} // namespace mm

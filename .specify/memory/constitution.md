@@ -1,14 +1,13 @@
 <!--
 Sync Impact Report
-Version change: 1.0.0 → 2.0.0 (removal of a mandatory prerequisite)
-Modified principle: IV. Authorized import and distribution → IV. Content rights and distribution
+Version change: 3.1.0 → 3.2.0 (2027-01-01: a free release may offer the Demucs weights as
+optional downloads although their licence is unclear)
+Earlier: 3.0.0 → 3.1.0 (optional Python also for graphics card splitting on Windows)
+Modified sections: IV. Content rights and distribution.
 Added or removed sections: none.
-Reason: The maintainer uses Malevolent Mucs for personal research and removed
-the internal requirement to document platform authorization for YouTube import.
-Migration: Remove provider approval checks from planning, setup and qualification.
-Keep per-video rights confirmation, signed-out access limits and live trials.
-Affected documents: proposal, specification, plan, research, data model, desktop
-and acquisition contracts, and quickstart.
+Reason: Nobody has stated clear terms for the weights. The maintainer accepted the
+remaining risk for an app that stays free and open source.
+Migration: None. The downloads and the licence warning are in the app already.
 Deferred TODOs: none.
 Remove this temporary report after review and before committing.
 -->
@@ -20,7 +19,8 @@ Remove this temporary report after review and before committing.
 
 With a supported model installed, users MUST be able to import local audio or video,
 separate it on the CPU, audition the stems, and export them without network access,
-a DAW, a GPU, or a separately installed development environment. The application MUST
+a DAW, a GPU, or a separately installed development environment. Optional models may
+need more, under the conditions in Architecture and Dependencies. The application MUST
 keep media and inference on the user's machine. Network imports and model downloads
 MUST be user-initiated. Failure of either MUST leave installed models and local workflows
 usable. This keeps a recording session independent of external services.
@@ -57,8 +57,11 @@ Diagnostics MUST exclude credentials, signed URLs, and media content.
 Before bundling or offering a download, maintainers MUST record the origin, version,
 permitted use, redistribution terms, and required notices for each component and model.
 Model weights MUST be reviewed separately from inference code, including after format
-conversion. Unresolved permissions block the affected distribution channel. Downloaded
-models MUST pass integrity verification against a trusted manifest before activation.
+conversion. Unresolved permissions block the affected distribution channel, with one
+exception: a free release MAY offer the Demucs weights as an optional download. They MUST
+stay out of the repository, the packages and our own hosting, and the app MUST show that
+their licence is unclear before the download. Charging for the app ends this exception.
+Downloaded models MUST pass integrity verification against a trusted manifest before activation.
 
 ### V. Native platform evidence
 
@@ -80,7 +83,11 @@ protocol. The initial design uses files for samples and line-delimited JSON for 
 
 Evaluate demucs.cpp with four-source HTDemucs first. Python Demucs is the development
 reference. The shipped separation workflow MUST run without a Python or PyTorch
-installation. Backend and stack changes MUST document compatibility, performance,
+installation. There are two exceptions, each an optional, private Python installation:
+Stem Fission, and GPU support for the Demucs models on Windows. The app MUST state the
+requirements when the user asks for either, install nothing before the user agrees, and
+keep every other feature working without it. CPU separation MUST stay available, and
+MUST take over when a graphics card fails. Backend and stack changes MUST document compatibility, performance,
 packaging, and licensing effects. Builds MUST pin dependency revisions, record local
 patches, and avoid instruction sets specific to the build host.
 
@@ -120,4 +127,4 @@ ratification date and update the amendment date and version on adoption. Increme
 for incompatible changes or removal of a principle, MINOR for new principles or materially
 expanded guidance, and PATCH for clarifications that leave obligations unchanged.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2026-12-29
+**Version**: 3.2.0 | **Ratified**: 2026-12-23 | **Last Amended**: 2027-01-01

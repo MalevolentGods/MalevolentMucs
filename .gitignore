@@ -1,0 +1,82 @@
+# --- C++ / CMake build artifacts ---
+build/
+bin/
+obj/
+out/
+*.o
+*.obj
+*.so
+*.dylib
+*.a
+*.lib
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.exp
+
+# --- CMake ---
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+CTestTestfile.cmake
+Makefile
+compile_commands.json
+Testing/
+*.user
+compile_this_one/
+install_manifest.txt
+
+# --- IDE ---
+.idea/
+.vscode/
+*.code-workspace
+*.swp
+*.sln.dtbcache
+
+# --- Packaging / build output ---
+stage/
+artifacts/
+cmake-build-*
+
+# --- Third-party source (pinned in cmake/deps/lock.json, fetched separately) ---
+/cmake/deps/*
+!/cmake/deps/lock.json
+
+# --- Agent worktrees and Python caches ---
+/.claude/worktrees/
+__pycache__/
+*.pyc
+
+# --- Model artifacts (never commit weights) ---
+# Weights are downloaded separately per constitution IV; keep them out of git
+# and track provenance via manifest + NOTICES rather than the binaries.
+/models
+*.ggml
+*.bin
+weights/
+!docs/models/
+
+# --- Object / test output, fixtures excluding sensitive ---
+Tests/Qualification/fixtures/
+Tests/Qualification/reference-*/
+# Captured YouTube pages hold personal data (public IP address)
+Tests/fixtures/*.html
+
+# --- Logs ---
+*.log
+
+# --- OS / editor noise ---
+.DS_Store
+Thumbs.db
+*.tmp
+
+# --- Environment / local config ---
+.env*
+*.local
+
+# --- Explicit fixtures and private material (see constitution IV) ---
+# Authorized test FIXTURES_DROWN: any private media / signed material / keys must
+# never be committed. Drop them in a git-ignored location (e.g. $HOME/mm-fixtures).
+webkitsharedir
+.kxw_config

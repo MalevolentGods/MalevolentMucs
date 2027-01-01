@@ -33,7 +33,7 @@ The [research decisions](research.md) describe the unresolved external evidence.
 | Project type | Standalone desktop executable plus a private command-line worker. No plugin, server, batch queue or cloud processing. |
 | Performance goals | Cancel acknowledgment within 1 s. Median Balanced time ≤240 s over three four-minute runs per reference machine. Document trade-offs before accepting a miss. |
 | Constraints | Local CPU separation works offline after explicit model installation. No ambient authentication or unsolicited transfers. One clock, zero relative frame drift, at most half an output frame of duration rounding. |
-| Scale | One active separation, two/four and qualified six parts, 120 minutes inclusive by default, Unlimited removes the duration cap. Disk space scales with recording length. In-memory processing windows remain bounded. |
+| Scale | One active separation, at the installed model's advertised part count, 120 minutes inclusive by default, Unlimited removes the duration cap. Disk space scales with recording length. In-memory processing windows remain bounded. |
 
 ## Constitution Check
 

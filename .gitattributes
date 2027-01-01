@@ -1,0 +1,2 @@
+# Every checkout gets the same bytes, on Windows too, so that packages do not differ.
+* -text
