@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.27)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Oldest supported macOS")
 # The full version, such as 0.2.0-beta.1. Commitizen changes it (docs/releasing.md).
 # CMake and the system's version fields take only the numbers.
-set(MM_VERSION "0.1.0-beta.1")
+set(MM_VERSION "0.1.0")
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" MM_VERSION_NUMBERS "${MM_VERSION}")
 project(malevolent_mucs
   VERSION ${MM_VERSION_NUMBERS}
