@@ -266,7 +266,7 @@ decision of 2026-12-31. The rest of the app never needs it.
   JUCE 8 has no GPL/MIT option; the free distribution path is AGPLv3 (complete-
   corresponding-source to recipients + AGPL notice in About). Recorded in
   `cmake/deps/lock.json` (juce) + `Packaging/NOTICES.md`; the commercial path is
-  documented as an alternative.
+  documented as an alternative. The app itself is AGPL-3.0-only too (`LICENSE`).
 - **Vendored** `cmake/deps/juce` @ 8.0.3 (source+headers tracked; dylibs ignored).
   `MM_ENABLE_GUI` now defaults **ON**; `add_subdirectory(juce)` provides
   `juce_add_gui_app`. Top-level `project()` gained `C`/`ASM` languages (required

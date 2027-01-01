@@ -26,7 +26,7 @@ with `xcrun stapler staple`. Nobody has tried that part yet.
 
 Before giving a package to others, configure with `-DMM_SOURCE_URL=https://...`, the
 address of the source code of that version. The About screen shows it (JUCE's AGPL asks
-for the source). `Packaging/licences/licences.cmake` collects the licences for that screen.
+for the source). The app is under the AGPL, version 3 (`LICENSE`). `Packaging/licences/licences.cmake` collects the licences for that screen.
 
 ## FFmpeg
 

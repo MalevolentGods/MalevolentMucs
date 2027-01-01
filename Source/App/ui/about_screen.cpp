@@ -10,7 +10,7 @@ AboutScreen::AboutScreen()
       source_(body_font(16), col::cream, 1.4f), downloads_(body_font(16), col::mute, 1.4f),
       pick_label_(body_font(13), col::mute), back_("Back", PillButton::Kind::secondary) {
     heading_.set_text("Malevolent Mucs " MM_VERSION);
-    terms_.set_text("This is free software under the GNU Affero General Public License, version 3. You may share and "
+    terms_.set_text("Copyright (c) 2026 the Malevolent Mucs authors. This is free software under the GNU Affero General Public License, version 3. You may share and "
                     "change it under those terms. It comes without any warranty.");
     const juce::String url(MM_SOURCE_URL);
     source_.set_text(url.isNotEmpty() ? "The complete source code is at " + url + "."

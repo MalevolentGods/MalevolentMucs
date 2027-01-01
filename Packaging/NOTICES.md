@@ -8,6 +8,17 @@ model records origin, version, permitted use, redistribution terms, and required
 notices, and must be verified against the signed catalog before activation
 (spec FR-015). Unresolved permission blocks the affected distribution channel.
 
+## Licence of the app
+
+Malevolent Mucs is open source under the **GNU AGPL, version 3** (`LICENSE`, SPDX
+`AGPL-3.0-only`). Jaysen left the choice of licence open on 2027-01-01, "MIT or other
+license, whichever is appropriate". JUCE's free licence is AGPLv3, so an app that contains
+JUCE has to be distributed under it; MIT for the whole app would need a commercial JUCE
+licence. The other bundled parts allow this: FFmpeg (LGPL-2.1-or-later, separate library
+files), Eigen (MPL-2.0 and BSD), SheenBidi (Apache-2.0), and the MIT, BSD and zlib-style
+parts. The fonts keep their own licence, OFL-1.1. Models are not part of the app and keep
+their own terms; see below.
+
 ## Components
 
 All code components below are vendored/dynamic-linked in the shipped app.

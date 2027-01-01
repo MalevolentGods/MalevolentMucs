@@ -19,8 +19,8 @@ function(mm_write_licences out)
   endmacro()
 
   section("Malevolent Mucs and JUCE: AGPL 3.0"
-    "Malevolent Mucs uses JUCE 8.0.3, copyright (c) Raw Material Software Limited, under the GNU Affero General Public License, version 3."
-    "${PROJECT_SOURCE_DIR}/Packaging/licences/AGPL-3.0.txt")
+    "Malevolent Mucs, copyright (c) 2026 the Malevolent Mucs authors, is free software under the GNU Affero General Public License, version 3. It uses JUCE 8.0.3, copyright (c) Raw Material Software Limited, under the same licence."
+    "${PROJECT_SOURCE_DIR}/LICENSE")
   if(MM_FFMPEG_ENABLED)
     file(GLOB lgpl "${deps}/ffmpeg-macos/COPYING.LGPLv2.1" "${deps}/ffmpeg/COPYING.LGPLv2.1")
     list(GET lgpl 0 lgpl)
