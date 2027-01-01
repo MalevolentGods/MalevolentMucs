@@ -161,7 +161,7 @@ On a Mac, the Demucs models use the GPU without any setup. On Windows, the app c
 
 | Card | Status | Needs |
 |---|---|---|
-| AMD Radeon RX 9070, 9070 XT, 9060 XT, 7900 XTX and 7700, AI PRO R9700, PRO W7900 | Tested on an RX 7900 XTX: about 10 seconds for a 4-minute song with Balanced | Windows 11, AMD driver 26.2.2 or newer, 2.3 GB download, 10 GB of free disk space |
+| AMD Radeon RX 9070, 9070 XT, 9060 XT, 7900 XTX and 7700, AI PRO R9700, PRO W7900 and PRO W7900 Dual Slot | Tested on an RX 7900 XTX: about 10 seconds for a 4-minute song with Balanced | Windows 11, AMD driver 26.2.2 or newer, 2.3 GB download, 10 GB of free disk space |
 | NVIDIA RTX and GTX 16 series | **Untested** | Driver 580 or newer, about 3 GB download, 10 GB of free disk space |
 | Intel Arc | **Untested** | Windows 11, about 2 GB download, 8 GB of free disk space |
 
