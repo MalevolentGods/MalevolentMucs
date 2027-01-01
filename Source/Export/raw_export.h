@@ -3,6 +3,7 @@
 #define MM_EXPORT_RAW_EXPORT_H
 
 #include "Export/export_util.h"
+#include "Jobs/cancel_flag.h"
 
 #include <filesystem>
 #include <string>
@@ -26,11 +27,13 @@ struct ExportResult {
 // encoded to `settings.format` at `settings.resolved_rate()`/depth with the
 // given `frame_count`; identical settings across all files. On any error the
 // function returns false and leaves no partial file (caller removes staging).
+// All functions here also return false soon after `cancel` is set.
 bool write_export_files(const ExportSettings& settings,
                         FrameCount frame_count,
                         const std::vector<RawTarget>& targets,
                         const std::filesystem::path& staging_dir,
-                        ExportResult& result);
+                        ExportResult& result,
+                        CancelFlag cancel = nullptr);
 
 // Encode one interleaved stereo buffer on the source timeline as WAV or FLAC at
 // the resolved rate and depth, `frame_count` frames long. Integer depths refuse
@@ -38,7 +41,8 @@ bool write_export_files(const ExportSettings& settings,
 // given, receives how far the peak is over full scale, or 0.
 bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
                       FrameCount frame_count, const std::filesystem::path& out,
-                      std::string& err, float* overflow_db = nullptr);
+                      std::string& err, float* overflow_db = nullptr,
+                      CancelFlag cancel = nullptr);
 
 // Whether this build can encode FLAC and convert sample rates.
 bool flac_export_available();
@@ -51,7 +55,8 @@ std::string depth_text(ExportDepth d);
 // large-file header for a file of any size.
 bool write_one_wav(const ChannelData& data, FrameRate rate,
                    ExportDepth depth, const std::filesystem::path& out,
-                   std::string& err, bool force_rf64 = false);
+                   std::string& err, bool force_rf64 = false,
+                   CancelFlag cancel = nullptr);
 
 } // namespace mm
 

@@ -482,6 +482,24 @@ private:
         wait_screen(AppScreen::exported, "exported three");
         step([this] { EXPECT(has_text("3 stems saved")); });
         click("Back to stems");
+        // Cancel answers at once, whatever the export is doing (SC-004).
+        step([this] {
+            auto slow = before_cancel_ = ctrl_->settings();
+            slow.target_rate = 96000;
+            ctrl_->set_settings(slow);
+            auto* b = find<juce::Button>(content(), [](juce::Button& x) { return x.getButtonText() == "Export this mix"; });
+            EXPECT(b && b->isEnabled());
+            if (!b) return;
+            b->onClick();
+            EXPECT(b->getButtonText() == "Cancel" && b->isEnabled());
+            b->onClick();
+            EXPECT(b->getButtonText() == ui::u8("Cancelling…") && !b->isEnabled());
+        });
+        wait("export cancelled", [this] { return has_text("Export cancelled. Nothing was saved."); });
+        step([this] {
+            EXPECT(content().screen() == AppScreen::stems && !fs::exists(tmp_ / "Stems/rehearsal-take-3-mix"));
+            ctrl_->set_settings(before_cancel_);
+        });
         click("Export this mix");
         wait_screen(AppScreen::exported, "exported mix");
         step([this] { EXPECT(has_text("Mix saved")); });
@@ -622,6 +640,7 @@ private:
     std::unique_ptr<AppController> ctrl_;
     std::unique_ptr<MainWindow> window_;
     juce::Point<int> default_size_;
+    ExportSettings before_cancel_;
     std::vector<std::function<void()>> steps_;
     std::size_t next_ = 0;
     int waited_ = 0;

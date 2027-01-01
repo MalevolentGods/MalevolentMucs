@@ -27,7 +27,7 @@ bool tag_is(const std::uint8_t* b, const char* t) { return std::memcmp(b, t, 4) 
 
 // Reads a whole WAV or RF64 file in pieces; returns "" or the reason it is not acceptable.
 std::string check_wav(const std::filesystem::path& p, FrameRate expected_rate,
-                      std::uint64_t expected_frames, int expected_channels) {
+                      std::uint64_t expected_frames, int expected_channels, CancelFlag cancel) {
     std::ifstream in(p, std::ios::binary);
     std::error_code ec;
     const std::uint64_t size = std::filesystem::file_size(p, ec);
@@ -98,6 +98,7 @@ std::string check_wav(const std::filesystem::path& p, FrameRate expected_rate,
 
     std::vector<std::uint8_t> piece(std::size_t{4} << 20);
     for (std::uint64_t left = data_len; left > 0;) {
+        if (is_cancelled(cancel)) return "cancelled";
         const std::size_t n = static_cast<std::size_t>(std::min<std::uint64_t>(left, piece.size()));
         if (!read(piece.data(), n)) return "unreadable audio in " + p.string();
         if (fmt_tag == 3 && bits == 32)
@@ -114,9 +115,9 @@ std::string check_wav(const std::filesystem::path& p, FrameRate expected_rate,
 
 // Decodes a whole FLAC file; returns "" or the reason it is not acceptable.
 std::string check_flac(const std::filesystem::path& p, FrameRate rate,
-                       std::uint64_t frames, int channels) {
+                       std::uint64_t frames, int channels, CancelFlag cancel) {
 #if !defined(MM_HAVE_JUCE_FLAC)
-    (void)rate; (void)frames; (void)channels;
+    (void)rate; (void)frames; (void)channels; (void)cancel;
     return "cannot verify FLAC in this build: " + p.string();
 #else
     juce::FlacAudioFormat format;
@@ -130,6 +131,7 @@ std::string check_flac(const std::filesystem::path& p, FrameRate rate,
         return "frame count " + std::to_string(reader->lengthInSamples) + " != expected " + std::to_string(frames);
     juce::AudioBuffer<float> buf(channels, 65536);
     for (juce::int64 pos = 0; pos < reader->lengthInSamples; pos += buf.getNumSamples()) {
+        if (is_cancelled(cancel)) return "cancelled";
         const int n = static_cast<int>(std::min<juce::int64>(buf.getNumSamples(), reader->lengthInSamples - pos));
         if (!reader->read(&buf, 0, n, pos, true, true)) return "unreadable FLAC data in " + p.string();
     }
@@ -142,7 +144,7 @@ std::string check_flac(const std::filesystem::path& p, FrameRate rate,
 ExportVerifyResult verify_export(const std::vector<RawTarget>& targets,
                            FrameRate expected_rate,
                            std::uint64_t expected_frames,
-                           int expected_channels) {
+                           int expected_channels, CancelFlag cancel) {
     ExportVerifyResult r;
     std::set<std::string> seen;
     for (const auto& t : targets) {
@@ -150,8 +152,8 @@ ExportVerifyResult verify_export(const std::vector<RawTarget>& targets,
         seen.insert(t.label);
 
         r.message = t.output.extension() == ".flac"
-            ? check_flac(t.output, expected_rate, expected_frames, expected_channels)
-            : check_wav(t.output, expected_rate, expected_frames, expected_channels);
+            ? check_flac(t.output, expected_rate, expected_frames, expected_channels, cancel)
+            : check_wav(t.output, expected_rate, expected_frames, expected_channels, cancel);
         if (!r.message.empty()) return r;
         r.frames = expected_frames;
     }

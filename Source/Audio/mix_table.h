@@ -3,6 +3,7 @@
 #define MM_AUDIO_MIX_TABLE_H
 
 #include "Audio/audition_mix.h"
+#include "Jobs/cancel_flag.h"
 
 #include <cmath>
 #include <cstdint>
@@ -22,9 +23,10 @@ struct StemBuffer {
 // the AuditionMix (gain/mute/solo: FR-010). Any solo => only soloed stems; mute
 // always takes precedence. The output length is the maximum stem length (all
 // stems are time-aligned). Clipping is NOT applied (no silent clipping);
-// mix rendering to a file detects overflow separately (FR-011).
+// mix rendering to a file detects overflow separately (FR-011). Empty when cancelled.
 std::vector<float> render_mix(const AuditionMix& mix,
-                              const std::vector<StemBuffer>& stems);
+                              const std::vector<StemBuffer>& stems,
+                              CancelFlag cancel = nullptr);
 
 // Whether audibility can cause clipping given gains across the audible set.
 bool mix_would_clip(const AuditionMix& mix, const std::vector<StemBuffer>& stems);

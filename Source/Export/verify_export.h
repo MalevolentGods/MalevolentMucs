@@ -24,11 +24,12 @@ struct ExportVerifyResult {
 //   - all samples are finite
 //   - every requested label is covered by exactly one file
 //   - channel layout is stereo (2)
-// Returns ok=false (never publishes) on any mismatch/incompleteness.
+// Returns ok=false (never publishes) on any mismatch/incompleteness, or when cancelled.
 ExportVerifyResult verify_export(const std::vector<RawTarget>& targets,
                            FrameRate expected_rate,
                            std::uint64_t expected_frames,
-                           int expected_channels);
+                           int expected_channels,
+                           CancelFlag cancel = nullptr);
 
 } // namespace mm
 

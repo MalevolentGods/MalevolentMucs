@@ -18,6 +18,7 @@ struct MixRenderRequest {
     ExportSettings settings;            // format/rate/depth
     FrameCount source_frames = 0;       // original decoded frames N (for length)
     std::filesystem::path output;       // staged mix output path
+    CancelFlag cancel = nullptr;        // stops the render soon after it is set
 };
 
 struct MixRenderResult {

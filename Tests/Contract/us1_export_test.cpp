@@ -11,6 +11,8 @@
 //   - All files in one export share the same settings.
 //   - Export length derives from the decoded timeline, and RF64 is selected when
 //     a WAV would exceed the classic RIFF 4 GiB limit.
+#include "Audio/mix_table.h"
+#include "Audio/resample.h"
 #include "Export/export_util.h"
 #include "Export/raw_export.h"
 #include "Export/verify_export.h"
@@ -121,6 +123,23 @@ int main() {
         CHECK(write_export_files(s, N, t, stg, r));
         CHECK(r.ok);
         for (auto& x : t) { auto vr = verify_export({x}, 44100, N, 2); CHECK(vr.ok); }
+    }
+
+    // ---- Every stage stops when it is cancelled -------------------------------
+    {
+        const std::atomic<bool> yes{true};
+        ChannelData cd;
+        cd.samples = signal(1000);
+        ExportSettings s; // 44.1 kHz, 24-bit WAV
+        std::string e;
+        std::vector<float> r;
+        CHECK(write_audio_file(cd, s, 1000, wd / "stop.wav", e));
+        CHECK(!verify_export({{"stop", {}, wd / "stop.wav"}}, 44100, 1000, 2, &yes).ok);
+        CHECK(!write_audio_file(cd, s, 1000, wd / "stop.wav", e, nullptr, &yes));
+        CHECK(!write_one_wav(cd, 44100, ExportDepth::bit32_float, wd / "stop.wav", e, false, &yes));
+        CHECK(!resample_stereo(cd.samples, 44100, 48000, 1088, r, e, &yes));
+        StemBuffer b{"vocals", cd.samples, 1000};
+        CHECK(!render_mix(AuditionMix({"vocals"}), {b}).empty() && render_mix(AuditionMix({"vocals"}), {b}, &yes).empty());
     }
 
     // ---- RF64 selected when WAV would exceed 4 GiB --------------------------

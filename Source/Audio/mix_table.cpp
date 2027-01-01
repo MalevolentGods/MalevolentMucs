@@ -6,7 +6,7 @@
 namespace mm {
 
 std::vector<float> render_mix(const AuditionMix& mix,
-                              const std::vector<StemBuffer>& stems) {
+                              const std::vector<StemBuffer>& stems, CancelFlag cancel) {
     // Determine output length = max stem length (all aligned).
     std::size_t out_frames = 0;
     for (auto& s : stems) if (s.frames > out_frames) out_frames = static_cast<std::size_t>(s.frames);
@@ -18,9 +18,12 @@ std::vector<float> render_mix(const AuditionMix& mix,
     for (auto& s : stems) {
         if (!mix.audible(s.label)) continue;  // muted or not soloed-out
         float g = mix.gain(s.label);
-        std::size_t n = static_cast<std::size_t>(s.frames) * 2u;
-        for (std::size_t i = 0; i < n && i < out.size(); ++i)
-            out[i] += g * s.samples[i];
+        const std::size_t n = std::min(static_cast<std::size_t>(s.frames) * 2u, out.size());
+        for (std::size_t i = 0; i < n;) {
+            if (is_cancelled(cancel)) return {};
+            for (const std::size_t end = std::min(n, i + kCancelStep); i < end; ++i)
+                out[i] += g * s.samples[i];
+        }
     }
     return out;
 }

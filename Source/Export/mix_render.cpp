@@ -15,7 +15,7 @@ MixRenderResult render_mix_to_file(const MixRenderRequest& req) {
 
     // Render the full-length mix per the mixer (FR-010 semantics). Transport
     // position and loop are ignored; the mix covers the full recording (FR-011).
-    std::vector<float> mix = render_mix(*req.mix, req.stems);
+    std::vector<float> mix = render_mix(*req.mix, req.stems, req.cancel);
     if (mix.empty()) { r.message = "empty mix render"; return r; }
 
     ChannelData cd;
@@ -28,7 +28,7 @@ MixRenderResult render_mix_to_file(const MixRenderRequest& req) {
     float over = 0.0f;
     const FrameCount frames = export_length(req.source_frames, req.settings.source_rate,
                                             req.settings.resolved_rate());
-    if (!write_audio_file(cd, req.settings, frames, req.output, err, &over)) {
+    if (!write_audio_file(cd, req.settings, frames, req.output, err, &over, req.cancel)) {
         r.would_clip = over > 0.0f;
         r.message = r.would_clip
             ? "This mix " + err + " Lower the levels, or choose WAV at 32-bit float."

@@ -323,7 +323,7 @@ StemsScreen::StemsScreen(AppController& c)
     folder_.on_change = [this](const juce::String& f) { set_export_error({}); if (on_folder) on_folder(f); };
     export_stems_.onClick = [this] { if (on_export) on_export(OutputKind::raw, chosen_labels()); };
     export_mix_.onClick = [this] {
-        if (exporting_) { if (on_cancel_export) on_cancel_export(); }
+        if (exporting_) { cancelling_ = true; refresh_export(); if (on_cancel_export) on_cancel_export(); }
         else if (on_export) on_export(OutputKind::mix, {});
     };
 
@@ -384,7 +384,7 @@ void StemsScreen::set_result(std::shared_ptr<const StemResult> r) {
 
 void StemsScreen::set_folder(const juce::String& folder, const juce::String& default_folder) { folder_.set_folder(folder, default_folder); }
 
-void StemsScreen::set_exporting(bool busy) { exporting_ = busy; refresh_export(); }
+void StemsScreen::set_exporting(bool busy) { exporting_ = busy; cancelling_ = cancelling_ && busy; refresh_export(); }
 
 void StemsScreen::set_export_error(const juce::String& message) {
     export_error_.set_text(message);
@@ -506,8 +506,8 @@ void StemsScreen::refresh_export() {
     export_stems_.setButtonText(exporting_ ? u8("Saving…") : "Export " + juce::String(n) + (n == 1 ? " stem" : " stems"));
     export_stems_.setEnabled(!exporting_ && n > 0);
     stems_caption_.set_text(n == 0 ? "Choose a stem" : "Original levels");
-    export_mix_.setButtonText(exporting_ ? "Cancel" : "Export this mix");
-    export_mix_.setEnabled(exporting_ || !heard.isEmpty());
+    export_mix_.setButtonText(cancelling_ ? u8("Cancelling…") : exporting_ ? "Cancel" : "Export this mix");
+    export_mix_.setEnabled(!cancelling_ && (exporting_ || !heard.isEmpty()));
     mix_caption_.set_text(exporting_ ? juce::String()
                           : heard.isEmpty() ? juce::String("Everything is muted")
                           : silent.isEmpty() ? juce::String("As heard, all parts")

@@ -301,6 +301,35 @@ int main() {
     remove_stale_jobs(p.scratch_dir);
     CHECK(!fs::exists(p.scratch_dir / "job-99999999-1") && fs::exists(c.result()->dir));
 
+    // ---- An export leaves no note; a crashed one is cleaned up at the next start ----
+    {
+        const auto notes = [&] {
+            int n = 0;
+            for (auto& e : fs::directory_iterator(p.scratch_dir)) n += e.path().filename().string().rfind("export-", 0) == 0;
+            return n;
+        };
+        CHECK(c.run_export(c.make_export(OutputKind::raw, {"vocals"}, dest)).ok && notes() == 0);
+        const fs::path out = tmp / "Exports of a crash";
+        const auto note = [&](const std::string& id, const fs::path& dir) {
+            std::ofstream(p.scratch_dir / ("export-" + id + ".txt"), std::ios::binary) << dir.string();
+        };
+        fs::create_directories(out / ".mm-export-99999999-1");
+        std::ofstream(out / ".mm-export-99999999-1" / "half.wav") << "x";
+        fs::create_directories(out / "My album");
+        const std::string live = std::to_string(process_id()) + "-77";
+        fs::create_directories(out / (".mm-export-" + live));
+        note("99999999-1", out / ".mm-export-99999999-1"); // left by a crash
+        note("99999999-2", out / "My album");              // not a staging folder: never deleted
+        note("99999999-3", tmp / "unplugged" / ".mm-export-99999999-3");
+        note(live, out / (".mm-export-" + live));          // still running
+        remove_stale_jobs(p.scratch_dir);
+        CHECK(!fs::exists(out / ".mm-export-99999999-1") && fs::exists(out / "My album"));
+        CHECK(fs::exists(out / (".mm-export-" + live)));
+        CHECK(fs::exists(p.scratch_dir / "export-99999999-3.txt") && notes() == 2); // tried again next time
+        fs::remove(p.scratch_dir / ("export-" + live + ".txt"));
+        fs::remove(p.scratch_dir / "export-99999999-3.txt");
+    }
+
     // ---- Six parts: its own model folder, order, names and two-part sum ------
     {
         const DemucsModel& six = *find_demucs_model(EngineFamily::demucs_extended);

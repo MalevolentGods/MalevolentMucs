@@ -40,13 +40,17 @@ bool has_file(const std::filesystem::path& p, bool is_dir = false) {
     return std::filesystem::is_regular_file(p, ec);
 }
 
-std::vector<float> read_f32(const std::filesystem::path& p) {
+// Empty when the file can't be read or `cancel` is set.
+std::vector<float> read_f32(const std::filesystem::path& p, CancelFlag cancel = nullptr) {
+    std::error_code ec;
+    const std::uint64_t bytes = std::filesystem::file_size(p, ec);
     std::ifstream f(p, std::ios::binary);
-    std::vector<std::uint8_t> raw{std::istreambuf_iterator<char>(f),
-                                  std::istreambuf_iterator<char>()};
-    std::vector<float> out(raw.size() / sizeof(float));
-    if (!out.empty() && !raw.empty())
-        std::memcpy(out.data(), raw.data(), raw.size());
+    if (ec || !f) return {};
+    std::vector<float> out(static_cast<std::size_t>(bytes / sizeof(float)));
+    for (std::size_t i = 0; i < out.size(); i += kCancelStep) {
+        const std::size_t n = std::min(kCancelStep, out.size() - i);
+        if (is_cancelled(cancel) || !f.read(reinterpret_cast<char*>(&out[i]), static_cast<std::streamsize>(n * sizeof(float)))) return {};
+    }
     return out;
 }
 
@@ -58,20 +62,47 @@ bool write_f32(const std::filesystem::path& p, const std::vector<float>& samples
     return f.good();
 }
 
-// Removes the staging folder unless the export was published.
+// Removes the staging folder unless the export was published, and then the note
+// that lets remove_stale_jobs() find the folder after a crash.
 struct StagedExport {
-    std::filesystem::path dir;
+    std::filesystem::path dir, note;
     ~StagedExport() {
         std::error_code ec;
         if (!dir.empty()) std::filesystem::remove_all(dir, ec);
+        if (!note.empty() && (dir.empty() || !std::filesystem::exists(dir, ec))) std::filesystem::remove(note, ec);
     }
 };
+
+// The staging folder is in the destination, which can be anywhere, so its path is
+// noted in the app's own scratch folder: export-<pid>-<n>.txt for .mm-export-<pid>-<n>.
+constexpr const char* kNotePrefix = "export-";
+constexpr const char* kStagingPrefix = ".mm-export-";
+
+// Removes what a dead process left of one export. The note stays while the
+// destination is away, such as on a drive that is not connected.
+void remove_stale_export(const std::filesystem::path& note) {
+    std::ifstream f(note, std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+    f.close();
+    const std::filesystem::path dir(text);
+    std::error_code ec;
+    // Only the folder that this very note can stand for is ever deleted.
+    if (dir.is_absolute() && dir.filename() == ".mm-" + note.stem().string()) {
+        if (!std::filesystem::is_directory(dir.parent_path(), ec)) return;
+        const auto st = std::filesystem::symlink_status(dir, ec);
+        if (std::filesystem::is_directory(st)) {
+            std::filesystem::remove_all(dir, ec);
+            if (ec) return;
+        }
+    }
+    std::filesystem::remove(note, ec);
+}
 
 // Create a private staging folder inside the destination, so that publishing is
 // a rename on one volume. Returns "" or an error.
 std::string open_staging(const std::filesystem::path& destination,
                          const std::filesystem::path& default_destination,
-                         std::uint64_t seq, StagedExport& staging) {
+                         const std::filesystem::path& scratch, std::uint64_t seq, StagedExport& staging) {
     if (destination.empty()) return "Pick an export destination folder first.";
     std::error_code ec;
     // Only the app's own proposed folder is created on demand.
@@ -80,7 +111,14 @@ std::string open_staging(const std::filesystem::path& destination,
         return "The export destination does not exist: " + destination.string();
     if (!destination_safe(destination)) return "That destination cannot receive the export.";
 
-    auto dir = destination / (".mm-export-" + std::to_string(process_id()) + "-" + std::to_string(seq));
+    const std::string id = std::to_string(process_id()) + "-" + std::to_string(seq);
+    const auto dir = std::filesystem::absolute(destination, ec) / (kStagingPrefix + id);
+    // Without the note the export still works; only a crash would leave the folder.
+    if (!scratch.empty()) {
+        const auto note = scratch / (kNotePrefix + id + ".txt");
+        std::ofstream f(note, std::ios::binary | std::ios::trunc);
+        if (f << dir.string() << std::flush) staging.note = note;
+    }
     if (!std::filesystem::create_directory(dir, ec))
         return "Could not write to the export destination: " + destination.string();
     staging.dir = dir;
@@ -157,16 +195,23 @@ std::vector<std::string> StemResult::labels() const {
 }
 
 void remove_stale_jobs(const std::filesystem::path& scratch) {
-    // Folder names are job-<pid>-<n>, see start_separation().
+    // Folder names are job-<pid>-<n>, see start_separation(). Notes of exports are
+    // export-<pid>-<n>.txt, see open_staging().
     std::error_code ec;
-    std::vector<std::filesystem::path> stale;
+    std::vector<std::filesystem::path> stale, notes;
     for (auto& e : std::filesystem::directory_iterator(scratch, ec)) {
         const std::string name = e.path().filename().string();
+        if (name.rfind(kNotePrefix, 0) == 0 && e.is_regular_file(ec) && !e.is_symlink(ec)) {
+            const long pid = std::strtol(name.c_str() + std::strlen(kNotePrefix), nullptr, 10);
+            if (pid > 0 && !process_alive(pid)) notes.push_back(e.path());
+            continue;
+        }
         if (name.rfind("job-", 0) != 0 || !e.is_directory(ec) || e.is_symlink(ec)) continue;
         const long pid = std::strtol(name.c_str() + 4, nullptr, 10);
         if (pid > 0 && !process_alive(pid)) stale.push_back(e.path());
     }
     for (auto& p : stale) std::filesystem::remove_all(p, ec);
+    for (auto& p : notes) remove_stale_export(p);
 }
 
 void AppController::setup_catalog() {
@@ -771,12 +816,12 @@ SeparationResult AppController::separate_recording(Job& job, StemResult& out) {
 // ---- audition ----------------------------------------------------------------
 
 namespace {
-std::vector<StemBuffer> read_stems(const StemResult& r) {
+std::vector<StemBuffer> read_stems(const StemResult& r, CancelFlag cancel = nullptr) {
     std::vector<StemBuffer> out;
     for (auto& lf : r.set.label_to_file) {
         StemBuffer sb;
         sb.label = lf.first;
-        sb.samples = read_f32(r.dir / lf.second);
+        sb.samples = read_f32(r.dir / lf.second, cancel);
         sb.frames = sb.samples.size() / 2; // stereo interleaved
         out.push_back(std::move(sb));
     }
@@ -834,7 +879,7 @@ ExportOutcome AppController::run_export(const ExportRequest& req) const {
     const std::string ext = req.settings.format == ExportFormat::flac ? ".flac" : ".wav";
 
     StagedExport staging;
-    std::string err = open_staging(req.destination, paths_.export_dir, ++staging_seq_, staging);
+    std::string err = open_staging(req.destination, paths_.export_dir, paths_.scratch_dir, ++staging_seq_, staging);
     if (!err.empty()) return fail(err);
 
     std::vector<RawTarget> targets;
@@ -847,26 +892,27 @@ ExportOutcome AppController::run_export(const ExportRequest& req) const {
         for (auto& t : targets) {
             if (stop()) return out;
             ExportResult er;
-            if (!write_export_files(req.settings, frames, {t}, staging.dir, er))
-                return fail(er.message.empty() ? "Stem export failed while writing files." : er.message);
+            if (!write_export_files(req.settings, frames, {t}, staging.dir, er, &cancel_export_))
+                return stop() ? out : fail(er.message.empty() ? "Stem export failed while writing files." : er.message);
         }
     } else {
         MixRenderRequest mr;
         mr.mix = &req.mix;
-        mr.stems = read_stems(stems);
+        mr.stems = read_stems(stems, &cancel_export_);
+        mr.cancel = &cancel_export_;
         mr.settings = req.settings;
         mr.source_frames = stems.frames;
         mr.output = staging.dir / (base + "-mix" + ext);
         if (stop()) return out;
         auto rr = render_mix_to_file(mr);
-        if (!rr.ok) return fail(rr.message.empty() ? "Mix render failed." : rr.message);
+        if (!rr.ok) return stop() ? out : fail(rr.message.empty() ? "Mix render failed." : rr.message);
         targets.push_back({"mix", {}, mr.output});
     }
 
     // Pre-publication verification (FR-012), then one no-replace rename.
     if (stop()) return out;
-    auto vr = verify_export(targets, rate, frames, 2);
-    if (!vr.ok) return fail(vr.message.empty() ? "Export failed verification." : vr.message);
+    auto vr = verify_export(targets, rate, frames, 2, &cancel_export_);
+    if (!vr.ok) return stop() ? out : fail(vr.message.empty() ? "Export failed verification." : vr.message);
     if (stop()) return out;
     err = publish_unique(staging, req.destination,
                          base + (req.kind == OutputKind::raw ? "-stems" : "-mix"), out.folder);

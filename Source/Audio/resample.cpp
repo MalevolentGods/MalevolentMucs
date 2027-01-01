@@ -13,7 +13,8 @@ extern "C" {
 namespace mm {
 
 bool resample_stereo(const std::vector<float>& in, FrameRate from, FrameRate to,
-                     FrameCount out_frames, std::vector<float>& out, std::string& err) {
+                     FrameCount out_frames, std::vector<float>& out, std::string& err,
+                     CancelFlag cancel) {
     if (from == 0 || to == 0 || in.empty() || in.size() % 2 != 0) {
         err = "Invalid audio for sample-rate conversion.";
         return false;
@@ -56,7 +57,7 @@ bool resample_stereo(const std::vector<float>& in, FrameRate from, FrameRate to,
 
     bool ok = true;
     for (std::size_t pos = 0; ok && pos < in_frames; pos += kChunk)
-        ok = convert(in.data() + pos * 2, std::min(kChunk, in_frames - pos));
+        ok = !is_cancelled(cancel) && convert(in.data() + pos * 2, std::min(kChunk, in_frames - pos));
     ok = ok && convert(nullptr, 0); // drain the filter
     swr_free(&swr);
     if (!ok) { err = "Sample-rate conversion failed."; return false; }

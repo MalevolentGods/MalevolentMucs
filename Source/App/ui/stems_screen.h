@@ -103,7 +103,7 @@ private:
     PillButton export_stems_, export_mix_;
     TextBlock stems_caption_, mix_caption_;
     juce::Rectangle<int> export_area_;
-    bool exporting_ = false;
+    bool exporting_ = false, cancelling_ = false;
 };
 
 } // namespace mm::ui

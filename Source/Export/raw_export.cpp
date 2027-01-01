@@ -25,6 +25,8 @@
 namespace mm {
 namespace {
 
+constexpr const char* kCancelled = "cancelled";
+
 int bytes_per_sample(ExportDepth d) {
     switch (d) {
         case ExportDepth::bit16: return 2;
@@ -76,9 +78,9 @@ void append_sample(std::vector<std::uint8_t>& out, float x, ExportDepth d) {
 }
 
 bool write_one_flac(const ChannelData& data, FrameRate rate, ExportDepth depth,
-                    const std::filesystem::path& out, std::string& err) {
+                    const std::filesystem::path& out, std::string& err, CancelFlag cancel) {
 #if !defined(MM_HAVE_JUCE_FLAC)
-    (void)data; (void)rate; (void)depth; (void)out;
+    (void)data; (void)rate; (void)depth; (void)out; (void)cancel;
     err = "FLAC export is not part of this build.";
     return false;
 #else
@@ -98,6 +100,7 @@ bool write_one_flac(const ChannelData& data, FrameRate rate, ExportDepth depth,
     const std::size_t frames = data.samples.size() / channels;
     std::vector<int> planes[2] = {std::vector<int>(kChunk), std::vector<int>(kChunk)};
     for (std::size_t pos = 0; pos < frames; pos += kChunk) {
+        if (is_cancelled(cancel)) { err = kCancelled; return false; }
         const std::size_t n = std::min(kChunk, frames - pos);
         for (std::size_t c = 0; c < channels; ++c)
             for (std::size_t i = 0; i < n; ++i)
@@ -113,7 +116,8 @@ bool write_one_flac(const ChannelData& data, FrameRate rate, ExportDepth depth,
 } // namespace
 
 bool write_one_wav(const ChannelData& data, FrameRate rate, ExportDepth depth,
-                   const std::filesystem::path& out, std::string& err, bool force_rf64) {
+                   const std::filesystem::path& out, std::string& err, bool force_rf64,
+                   CancelFlag cancel) {
     if ((data.channels != 1 && data.channels != 2) || data.samples.empty()) {
         err = "invalid channel data";
         return false;
@@ -153,10 +157,10 @@ bool write_one_wav(const ChannelData& data, FrameRate rate, ExportDepth depth,
     std::ofstream f(out, std::ios::binary | std::ios::trunc);
     if (!f) { err = "cannot open output file: " + out.string(); return false; }
     // Written in pieces, so that a long recording is not held in memory twice.
-    constexpr std::size_t kPiece = std::size_t{1} << 20;
     const std::size_t total = static_cast<std::size_t>(frames) * channels;
     for (std::size_t i = 0; i < total && f.good();) {
-        for (const std::size_t end = std::min(total, i + kPiece); i < end; ++i)
+        if (is_cancelled(cancel)) { err = kCancelled; return false; }
+        for (const std::size_t end = std::min(total, i + kCancelStep); i < end; ++i)
             append_sample(bytes, data.samples[i], depth);
         f.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         bytes.clear();
@@ -194,7 +198,7 @@ std::string depth_text(ExportDepth d) {
 
 bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
                       FrameCount frame_count, const std::filesystem::path& out,
-                      std::string& err, float* overflow_db) {
+                      std::string& err, float* overflow_db, CancelFlag cancel) {
     if (overflow_db) *overflow_db = 0.0f;
     if (!settings.valid()) { err = "FLAC cannot use 32-bit float depth"; return false; }
     if (settings.format == ExportFormat::flac && !flac_export_available()) {
@@ -209,14 +213,19 @@ bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
         converted.channels = 2;
         if (data.channels != 2) { err = "rate conversion needs stereo audio"; return false; }
         if (!resample_stereo(data.samples, settings.source_rate, rate, frame_count,
-                             converted.samples, err))
+                             converted.samples, err, cancel))
             return false;
         src = &converted;
     }
 
     if (!is_float(settings.depth)) {
         float peak = 0.0f;
-        for (float s : src->samples) peak = std::max(peak, std::fabs(s));
+        const auto& all = src->samples;
+        for (std::size_t i = 0; i < all.size();) {
+            if (is_cancelled(cancel)) { err = kCancelled; return false; }
+            for (const std::size_t end = std::min(all.size(), i + kCancelStep); i < end; ++i)
+                peak = std::max(peak, std::fabs(all[i]));
+        }
         if (peak > 1.0f) {
             const float over = std::max(0.1f, std::ceil(200.0f * std::log10(peak)) / 10.0f);
             if (overflow_db) *overflow_db = over;
@@ -228,14 +237,14 @@ bool write_audio_file(const ChannelData& data, const ExportSettings& settings,
         }
     }
     return settings.format == ExportFormat::flac
-               ? write_one_flac(*src, rate, settings.depth, out, err)
-               : write_one_wav(*src, rate, settings.depth, out, err);
+               ? write_one_flac(*src, rate, settings.depth, out, err, cancel)
+               : write_one_wav(*src, rate, settings.depth, out, err, false, cancel);
 }
 
 bool write_export_files(const ExportSettings& settings, FrameCount frame_count,
                         const std::vector<RawTarget>& targets,
                         const std::filesystem::path& staging_dir,
-                        ExportResult& result) {
+                        ExportResult& result, CancelFlag cancel) {
     if (!settings.valid()) {
         result.message = "FLAC cannot use 32-bit float depth";
         return false;
@@ -249,20 +258,27 @@ bool write_export_files(const ExportSettings& settings, FrameCount frame_count,
         // Read source f32 (headerless LE interleaved stereo).
         std::ifstream in(t.input, std::ios::binary);
         if (!in) { result.message = "cannot open source: " + t.input.string(); return false; }
-        std::vector<std::uint8_t> raw{std::istreambuf_iterator<char>(in),
-                                      std::istreambuf_iterator<char>()};
-        std::size_t nfloats = raw.size() / sizeof(float);
+        const std::uint64_t bytes = std::filesystem::file_size(t.input, ec);
+        if (ec) { result.message = "cannot open source: " + t.input.string(); return false; }
+        const std::size_t nfloats = static_cast<std::size_t>(bytes / sizeof(float));
         if (nfloats == 0 || nfloats % 2 != 0) { result.message = "invalid stem source"; return false; }
         ChannelData cd;
         cd.channels = 2;
         cd.samples.resize(nfloats);
-        std::memcpy(cd.samples.data(), raw.data(), raw.size());
-        // Reject non-finite.
-        for (float s : cd.samples) if (!std::isfinite(s)) { result.message = "non-finite sample in stem"; return false; }
+        for (std::size_t i = 0; i < nfloats;) {
+            if (is_cancelled(cancel)) { result.message = kCancelled; return false; }
+            const std::size_t end = std::min(nfloats, i + kCancelStep);
+            if (!in.read(reinterpret_cast<char*>(&cd.samples[i]), static_cast<std::streamsize>((end - i) * sizeof(float)))) {
+                result.message = "cannot read source: " + t.input.string();
+                return false;
+            }
+            for (; i < end; ++i) // Reject non-finite.
+                if (!std::isfinite(cd.samples[i])) { result.message = "non-finite sample in stem"; return false; }
+        }
 
         std::string err;
         float over = 0.0f;
-        if (!write_audio_file(cd, settings, frame_count, t.output, err, &over)) {
+        if (!write_audio_file(cd, settings, frame_count, t.output, err, &over, cancel)) {
             std::string label = t.label;
             if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
             result.message = over > 0.0f ? label + " " + err + " Choose WAV at 32-bit float to keep it intact."
