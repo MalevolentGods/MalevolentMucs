@@ -211,9 +211,13 @@ falling back to the built-in engine when it fails. See [windows.md](windows.md).
   app, or that `MM_MODEL_ROOT` names, is used first and never removed.
 - Measured on an M5 Ultra, worker process only, synthetic music. GPU, 128 s of audio:
   Balanced 1.5 s, Extended 1.3 s, Fast 2.1 s, High quality 4.6 s, with 0.8 to 2.4 GB of
-  memory. CPU, 16 s of audio: 22 s, 22 s, 13 s and 91 s, with 3 to 4 GB. The times that
-  the app shows for a 4-minute song are scaled from these. GPU and CPU stems agree to
+  memory. CPU, 16 s of audio: 22 s, 22 s, 13 s and 91 s, with 3 to 4 GB. These CPU
+  times are for one window at a time. GPU and CPU stems agree to
   85 dB or better. Other computers are not measured.
+- Measured again on 2027-01-01 in the whole app, on the same Mac with 256 GB of memory and a
+  4-minute synthetic song, from the click to the finished stems. CPU, eight windows at once:
+  Balanced 50 s, Extended 50 s, Fast 33 s, High quality 186 s. GPU: 2.3 s, 2.3 s, 3.2 s and
+  6.8 s. The download popup shows these, rounded up.
 - Order of guitar and piano was checked with synthetic instruments: all four pianos went to
   the piano part or to "other", never to guitar. The parts are still unreliable: a steel guitar went to
   piano, and a distorted one to "other". No real songs were compared.

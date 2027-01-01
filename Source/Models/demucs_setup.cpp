@@ -14,22 +14,22 @@ namespace {
 
 constexpr std::uint64_t kSpare = 100 * 1000 * 1000; // left free next to the download
 
-// For a 4-minute song, scaled from shorter measurements (docs/architecture.md).
+// For a 4-minute song, measured in the app on an M5 Ultra with 36 CPU cores and 256 GB
+// (docs/architecture.md). With less memory the CPU splits fewer windows at once.
 const char* mac_speed(EngineFamily f) {
     switch (f) {
-        case EngineFamily::demucs_fast:         return "About 4 seconds for a 4-minute song on the GPU of an M5 Ultra, and 4 minutes on its CPU. The quickest model on a CPU.";
-        case EngineFamily::demucs_high_quality: return "About 9 seconds for a 4-minute song on the GPU of an M5 Ultra, but 25 minutes on its CPU.";
-        case EngineFamily::demucs_extended:     return "About 3 seconds for a 4-minute song on the GPU of an M5 Ultra, and 6 minutes on its CPU.";
-        default:                                return "About 3 seconds for a 4-minute song on the GPU of an M5 Ultra, and 6 minutes on its CPU.";
+        case EngineFamily::demucs_fast:         return "About 3 seconds for a 4-minute song on the GPU of an M5 Ultra, and 35 seconds on its CPU. Longer on smaller chips. The quickest model on a CPU.";
+        case EngineFamily::demucs_high_quality: return "About 7 seconds for a 4-minute song on the GPU of an M5 Ultra, and 3 minutes on its CPU. Longer on smaller chips.";
+        default:                                return "About 3 seconds for a 4-minute song on the GPU of an M5 Ultra, and 1 minute on its CPU. Longer on smaller chips.";
     }
 }
 
-// For a 4-minute song, measured on a Ryzen 7 7800X3D (docs/windows.md).
+// For a 4-minute song, measured on a Ryzen 7 7800X3D with eight windows at once (docs/windows.md).
 const char* pc_speed(EngineFamily f) {
     switch (f) {
-        case EngineFamily::demucs_fast:         return "About 2 minutes for a 4-minute song on a recent 8-core processor. The quickest Demucs model on a PC.";
-        case EngineFamily::demucs_high_quality: return "About 10 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones.";
-        default:                                return "About 3 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones.";
+        case EngineFamily::demucs_fast:         return "About 2 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones or with less memory. The quickest Demucs model on a PC.";
+        case EngineFamily::demucs_high_quality: return "About 10 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones or with less memory.";
+        default:                                return "About 3 minutes for a 4-minute song on a recent 8-core processor, and longer on smaller ones or with less memory.";
     }
 }
 
