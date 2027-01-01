@@ -62,7 +62,8 @@ the files, the FFmpeg libraries and the worker, not the screens or the sound.
 
           "malevolent-mucs": {"repo":"MalevolentGods/MalevolentMucs","number":1520261306,"name":"Malevolent Mucs","exe":"Malevolent Mucs.exe","genre":"Audio tool","description":"Split songs into vocals, drums, bass and more, on your own computer."}
 
-- [ ] When that is merged, put its full commit SHA in the `launcher` job of `release.yml`.
+- [ ] When that is merged, put its full commit SHA in all four `MalevolentGods/mg-catalog` lines of
+      `release.yml` and `notify-catalog.yml`. Each part reads the list of games at its own revision.
 - [ ] Create the environment `catalog-notify`, only for the branch `main`, with the variable
       `MG_CATALOG_CLIENT_ID` and the secret `MG_CATALOG_PRIVATE_KEY`, as described in
       `mg-catalog`'s README under "Configure the notifier".

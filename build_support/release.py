@@ -126,7 +126,9 @@ def build_ffmpeg(work, lock, target):
 
 def build(source_url):
     options = [f"-DMM_SOURCE_URL={source_url}"]
-    if not MAC:
+    if MAC:
+        options.append(f"-DMM_SIGN_IDENTITY={os.environ.get('MM_SIGN_IDENTITY', '-')}")
+    else:
         # A BLAS library that happens to be installed must not end up in the app.
         options.append("-DMM_ENABLE_BLAS=OFF")
     run("cmake", "--preset", PRESET, "--fresh", *options, cwd=ROOT)

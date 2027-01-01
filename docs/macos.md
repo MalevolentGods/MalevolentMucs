@@ -20,7 +20,7 @@ The app is `build/mac-arm64/Source/App/mm_app_artefacts/Release/Malevolent Mucs.
 makes `build/releases/MalevolentMucs-v0.1.0-macOS-arm64.dmg`, a disk image with the app and a
 link to Applications (docs/releasing.md). By default its signature is ad hoc, so on another Mac the user has to allow
 the app in System Settings, Privacy & Security, the first time. With a paid Apple
-Developer account, configure with `-DMM_SIGN_IDENTITY="Developer ID Application: ..."`,
+Developer account, set `MM_SIGN_IDENTITY="Developer ID Application: ..."` in front of that command,
 then notarize the disk image with `xcrun notarytool submit --wait` and attach the result
 with `xcrun stapler staple`. Nobody has tried that part yet.
 

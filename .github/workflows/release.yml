@@ -68,8 +68,8 @@ jobs:
           gh release create "$tag" "${flags[@]}" "${assets[@]}"
 
   # Makes the signed MG Launcher packages from the disk image and the portable zip.
-  # The pinned revision of mg-catalog has to list malevolent-mucs in its games.json:
-  # this one does not yet (docs/releasing.md, "Once, before the first release").
+  # The pinned revisions of mg-catalog, here and below and in notify-catalog.yml, have to
+  # list malevolent-mucs in games.json: these do not yet (docs/releasing.md, "Once, before the first release").
   launcher:
     needs: publish
     runs-on: macos-15
