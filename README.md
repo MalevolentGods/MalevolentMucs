@@ -139,8 +139,8 @@ These are approximate times for a 4-minute song on two fast computers. Others ta
 | Model | Mac with M5 Ultra, GPU | The same Mac, CPU | PC with Ryzen 7 7800X3D, CPU |
 |---|---|---|---|
 | Balanced | 3 seconds | 1 minute | 3 minutes |
-| Fast | 4 seconds | Not measured | 2 minutes |
-| High quality | 9 seconds | Not measured | 10 minutes |
+| Fast | 3 seconds | 35 seconds | 2 minutes |
+| High quality | 7 seconds | 3 minutes | 10 minutes |
 | Extended | 3 seconds | 1 minute | 3 minutes |
 | Stem Fission Small | 10 seconds | Not measured | Not measured |
 | Stem Fission Large | 10 minutes | Not measured | Not measured |
