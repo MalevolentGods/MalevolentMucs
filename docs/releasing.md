@@ -54,15 +54,15 @@ the files, the FFmpeg libraries and the worker, not the screens or the sound.
 - [x] Settle the rights to the Demucs models for a free release (Packaging/NOTICES.md).
 - [x] Put the code in a public GitHub repository. The launcher downloads from it, and the
       AGPL asks for the source; the About screen links to it.
-- [ ] Make a signing key: `openssl genpkey -algorithm ed25519 -out mucs.pem`, and its public
+- [x] Make a signing key: `openssl genpkey -algorithm ed25519 -out mucs.pem`, and its public
       half: `openssl pkey -in mucs.pem -pubout -out malevolent-mucs.pub` (OpenSSL 3 or newer).
       Save the contents of `mucs.pem` as the repository secret `MG_PREVIEW_SIGNING_KEY`, keep a safe
       copy, and never commit it.
-- [ ] In `mg-catalog`, add `malevolent-mucs.pub` and this entry in `games.json`:
+- [x] In `mg-catalog`, add `malevolent-mucs.pub` and this entry in `games.json`:
 
           "malevolent-mucs": {"repo":"MalevolentGods/MalevolentMucs","number":1520261306,"name":"Malevolent Mucs","exe":"Malevolent Mucs.exe","genre":"Audio tool","description":"Split songs into vocals, drums, bass and more, on your own computer."}
 
-- [ ] When that is merged, put its full commit SHA in all four `MalevolentGods/mg-catalog` lines of
+- [x] When that is merged, put its full commit SHA in all four `MalevolentGods/mg-catalog` lines of
       `release.yml` and `notify-catalog.yml`. Each part reads the list of games at its own revision.
 - [ ] Create the environment `catalog-notify`, only for the branch `main`, with the variable
       `MG_CATALOG_CLIENT_ID` and the secret `MG_CATALOG_PRIVATE_KEY`, as described in

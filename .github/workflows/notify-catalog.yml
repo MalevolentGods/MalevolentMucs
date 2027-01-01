@@ -20,7 +20,7 @@ jobs:
       actions: write
       contents: read
     steps:
-      - uses: MalevolentGods/mg-catalog/notify@f92aab854f12b335ba6dfa5abfff72720db3c711
+      - uses: MalevolentGods/mg-catalog/notify@142c18073b1d216b72ef00ac3f9cd6b39ac13b31
         with:
           tag: ${{ github.event.release.tag_name }}
 
@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 10
     environment: catalog-notify
     steps:
-      - uses: MalevolentGods/mg-catalog/notify@f92aab854f12b335ba6dfa5abfff72720db3c711
+      - uses: MalevolentGods/mg-catalog/notify@142c18073b1d216b72ef00ac3f9cd6b39ac13b31
         with:
           mode: publish
           tag: ${{ inputs.tag }}

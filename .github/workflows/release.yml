@@ -69,7 +69,7 @@ jobs:
 
   # Makes the signed MG Launcher packages from the disk image and the portable zip.
   # The pinned revisions of mg-catalog, here and below and in notify-catalog.yml, have to
-  # list malevolent-mucs in games.json: these do not yet (docs/releasing.md, "Once, before the first release").
+  # list malevolent-mucs in games.json (docs/releasing.md, "Once, before the first release").
   launcher:
     needs: publish
     runs-on: macos-15
@@ -77,7 +77,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: MalevolentGods/mg-catalog@ea6e739f6dcead5a60050f99ec24cf915d582dce
+      - uses: MalevolentGods/mg-catalog@142c18073b1d216b72ef00ac3f9cd6b39ac13b31
         with:
           token: ${{ github.token }}
           signing-key: ${{ secrets.MG_PREVIEW_SIGNING_KEY }}
@@ -90,6 +90,6 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: MalevolentGods/mg-catalog/notify@f92aab854f12b335ba6dfa5abfff72720db3c711
+      - uses: MalevolentGods/mg-catalog/notify@142c18073b1d216b72ef00ac3f9cd6b39ac13b31
         with:
           tag: ${{ github.ref_name }}
