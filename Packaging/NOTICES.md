@@ -80,10 +80,11 @@ verified-against-manifest files become active (FR-015).
 - **JUCE AGPL-3.0**: source-release obligation is accepted for this open-source
   project. The About screen and `Licences.txt` carry the AGPL text and every other
   licence (`Packaging/licences/licences.cmake`). **Still open:** the address of the source
-  code, `MM_SOURCE_URL`; without it the About screen only states the right to the source.
+  code, `MM_SOURCE_URL`, which releases made on GitHub fill in; without it the About screen only states the right to the source.
 - **demucs weight rights**: a record of upstream permission is required before an app
   that offers any of the four Demucs downloads is released publicly (research §2).
   Development builds offer them, with the uncertainty shown before each download.
 - **packaging/signing + win-x64 (Zeus) acceptance**: T068 gate not yet run.
-  `cpack` makes an ad hoc signed disk image on macOS (docs/macos.md). Signing with a
+  Version tags make the packages (docs/releasing.md): a disk image with an ad hoc signature
+  for macOS, and an unsigned installer and zip for Windows. Signing with a
   Developer ID and notarization need a paid Apple account.

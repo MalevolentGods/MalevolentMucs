@@ -17,9 +17,9 @@ in `models/balanced` beside the program, then in
 `%LOCALAPPDATA%/Malevolent Mucs/models/balanced`. Set `MM_MODEL_ROOT` to run the
 tests that split audio with the real model.
 
-`cpack` in `build/win-x64` makes the package: a zip file of that folder, and an installer
-too when NSIS is installed. The package is not signed, so Windows warns before it starts.
-Set `MM_SOURCE_URL` as `docs/macos.md` describes before giving it to others.
+`python build_support/release.py v0.1.0` makes the installer and a zip file of that folder in
+`build/releases` (docs/releasing.md). They are not signed, so Windows warns before they start.
+Set `MM_SOURCE_URL` as `docs/macos.md` describes before giving them to others.
 
 ## Dependencies
 
@@ -36,6 +36,7 @@ It is FFmpeg 7.1, configured in Git Bash with Visual Studio's tools on the path:
 The VVC decoder does not link in 7.1 without an assembler. Git for Windows has no
 `make`: either use one from MSYS2, or print the commands with `make -n V=1` on
 another system and run them on Windows, as was done for the first build.
+`build_support/release.py` uses the one from MSYS2.
 
 ## What differs from macOS
 

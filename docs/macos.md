@@ -15,17 +15,17 @@ The app is `build/mac-arm64/Source/App/mm_app_artefacts/Release/Malevolent Mucs.
 
 ## Package
 
-    (cd build/mac-arm64 && cpack)
+    python3 build_support/release.py v0.1.0
 
-makes `Malevolent-Mucs-<version>-mac-arm64.dmg`, a disk image with the app and a link to
-Applications. By default its signature is ad hoc, so on another Mac the user has to allow
+makes `build/releases/MalevolentMucs-v0.1.0-macOS-arm64.dmg`, a disk image with the app and a
+link to Applications (docs/releasing.md). By default its signature is ad hoc, so on another Mac the user has to allow
 the app in System Settings, Privacy & Security, the first time. With a paid Apple
 Developer account, configure with `-DMM_SIGN_IDENTITY="Developer ID Application: ..."`,
 then notarize the disk image with `xcrun notarytool submit --wait` and attach the result
 with `xcrun stapler staple`. Nobody has tried that part yet.
 
-Before giving a package to others, configure with `-DMM_SOURCE_URL=https://...`, the
-address of the source code of that version. The About screen shows it (JUCE's AGPL asks
+Releases made on GitHub set `MM_SOURCE_URL`, the address of the source code of that
+version. Set it yourself before giving another build to others. The About screen shows it (JUCE's AGPL asks
 for the source). The app is under the AGPL, version 3 (`LICENSE`). `Packaging/licences/licences.cmake` collects the licences for that screen.
 
 ## FFmpeg

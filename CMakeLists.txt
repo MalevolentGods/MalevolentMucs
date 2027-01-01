@@ -2,8 +2,12 @@ cmake_minimum_required(VERSION 3.27)
 # The oldest macOS the app supports. Without this, a build runs only on the version
 # of macOS it was made on. Has no effect on other systems.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Oldest supported macOS")
+# The full version, such as 0.2.0-beta.1. Commitizen changes it (docs/releasing.md).
+# CMake and the system's version fields take only the numbers.
+set(MM_VERSION "0.1.0")
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" MM_VERSION_NUMBERS "${MM_VERSION}")
 project(malevolent_mucs
-  VERSION 0.1.0
+  VERSION ${MM_VERSION_NUMBERS}
   DESCRIPTION "Malevolent Mucs - standalone stem separation"
   LANGUAGES C CXX ASM)
 
@@ -134,7 +138,7 @@ add_library(mm_app_core STATIC
 target_compile_definitions(mm_app_core PRIVATE
   MM_SOURCE_MODEL_ROOT="${PROJECT_SOURCE_DIR}/models/balanced"
   MM_SOURCE_WORKER_DIR="${PROJECT_SOURCE_DIR}/Worker")
-target_compile_definitions(mm_app_core PUBLIC MM_VERSION="${PROJECT_VERSION}" MM_SOURCE_URL="${MM_SOURCE_URL}")
+target_compile_definitions(mm_app_core PUBLIC MM_VERSION="${MM_VERSION}" MM_SOURCE_URL="${MM_SOURCE_URL}")
 target_link_libraries(mm_app_core PUBLIC mm_core)
 
 # ---------------------------------------------------------------------------
@@ -296,7 +300,7 @@ if(MM_BUILD_TESTS)
 endif()
 
 # ---------------------------------------------------------------------------
-# Packaging / install
+# Install
 # ---------------------------------------------------------------------------
 include(GNUInstallDirs)
 install(TARGETS mm-worker RUNTIME DESTINATION bin)
@@ -304,31 +308,5 @@ if(WIN32 AND MM_FFMPEG_ENABLED)
   install(FILES ${MM_FFMPEG_DLLS} DESTINATION bin)
 endif()
 
-# `cpack` in the build folder makes the package for users: a disk image on macOS
-# (docs/macos.md), an installer or else a zip file on Windows (docs/windows.md).
-if(MM_ENABLE_GUI)
-  set(CPACK_PACKAGE_NAME "Malevolent Mucs")
-  set(CPACK_PACKAGE_VENDOR "Malevolent Mucs")
-  set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
-  set(CPACK_PACKAGE_INSTALL_DIRECTORY "Malevolent Mucs")
-  set(CPACK_VERBATIM_VARIABLES ON)
-  set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};app;/")
-  if(APPLE)
-    set(CPACK_GENERATOR DragNDrop)
-    set(CPACK_DMG_VOLUME_NAME "Malevolent Mucs")
-    set(CPACK_PACKAGE_FILE_NAME "Malevolent-Mucs-${PROJECT_VERSION}-mac-arm64")
-  elseif(WIN32)
-    find_program(MM_MAKENSIS makensis PATHS "C:/Program Files (x86)/NSIS")
-    set(CPACK_GENERATOR ZIP)
-    if(MM_MAKENSIS)
-      list(APPEND CPACK_GENERATOR NSIS64)
-    endif()
-    set(CPACK_NSIS_DISPLAY_NAME "Malevolent Mucs")
-    set(CPACK_NSIS_INSTALLED_ICON_NAME "Malevolent Mucs.exe")
-    set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
-    set(CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-    set(CPACK_PACKAGE_EXECUTABLES "Malevolent Mucs" "Malevolent Mucs")
-    set(CPACK_PACKAGE_FILE_NAME "Malevolent-Mucs-${PROJECT_VERSION}-win-x64")
-  endif()
-  include(CPack)
-endif()
+# build_support/release.py makes the packages for users from the "app" component,
+# which Source/App/CMakeLists.txt installs (docs/releasing.md).
