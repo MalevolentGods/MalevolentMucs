@@ -61,7 +61,7 @@ verified-against-manifest files become active (FR-015).
 
 | Model | Version | Origin | Right status / obligation |
 |-------|---------|--------|--------------------------|
-| balanced (htdemucs), demucs-fast (hdemucs_mmi), demucs-high-quality (htdemucs_ft) | 8f58ac04 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MIT code ≠ weight rights (research §2). The maintainer calls the weights' licence unclear, because part of the training music (MusDB) is for research only. Not bundled or hosted by us. The user can download them from Hugging Face in the app after a notice; size and SHA-256 are checked. **Public release BLOCKED** until the rights are documented. |
+| balanced (htdemucs), demucs-fast (hdemucs_mmi), demucs-high-quality (htdemucs_ft) | 8f58ac04 | Meta Demucs (dl.fbaipublicfiles.com) via Retrobear/demucs.cpp ggml | **UNCERTAIN** — MIT code ≠ weight rights (research §2). The maintainer calls the weights' licence unclear, because part of the training music (MusDB) is for research only. Not bundled or hosted by us. The user can download them from Hugging Face in the app after a notice; size and SHA-256 are checked. Jaysen accepted this for a free release on 2027-01-01; see below. |
 | demucs-extended (htdemucs_6s) | 8f58ac04 | As above | **UNCERTAIN, probably non-commercial** — trained on Meta's own data; the maintainer expects CC BY-NC. Otherwise as above. |
 | stem-fission-v1-small | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | Not bundled. The user downloads the original files from Hugging Face in the app; size and SHA-256 are checked. |
 | stem-fission-v1-large | ae009a93 | Meta stem-fission (MIT) + PupuM2D encoder (MIT) | As above. |
@@ -72,18 +72,22 @@ verified-against-manifest files become active (FR-015).
 - [x] Catalog entries for SF v1-Small/Large carry per-role digests from `stem-fission.reference.json`.
 - [x] Stem Fission weights are verified against the catalog when a user sets the model up.
 - [x] Every Demucs file is verified against `Source/Models/demucs_models.cpp` when a user downloads it.
-- [ ] demucs weight **distribution** permission recorded (currently UNCERTAIN — blocks release).
+- [x] demucs weight rights: still UNCERTAIN, accepted for a free release with conditions (see below).
 - [x] Component provenance/licenses recorded above.
 
 ## Open distribution gates (do not ship until resolved)
 
 - **JUCE AGPL-3.0**: source-release obligation is accepted for this open-source
   project. The About screen and `Licences.txt` carry the AGPL text and every other
-  licence (`Packaging/licences/licences.cmake`). **Still open:** the address of the source
-  code, `MM_SOURCE_URL`; without it the About screen only states the right to the source.
-- **demucs weight rights**: a record of upstream permission is required before an app
-  that offers any of the four Demucs downloads is released publicly (research §2).
-  Development builds offer them, with the uncertainty shown before each download.
+  licence (`Packaging/licences/licences.cmake`). The About screen links to the source
+  code, https://github.com/MalevolentGods/MalevolentMucs (`MM_SOURCE_URL`).
+- **demucs weight rights**: **settled for a free release** by Jaysen on 2027-01-01. The
+  rights stay uncertain (research §2), so this lowers the risk and does not remove it.
+  Conditions: the app is free and open source ("I will never charge for this app"); the
+  four models stay optional downloads from Hugging Face, outside this repository and the
+  packages; the app shows the licence warning before each download. Charging for the app
+  would need permission or legal advice first (constitution IV).
 - **packaging/signing + win-x64 (Zeus) acceptance**: T068 gate not yet run.
-  `cpack` makes an ad hoc signed disk image on macOS (docs/macos.md). Signing with a
+  Version tags make the packages (docs/releasing.md): a disk image with an ad hoc signature
+  for macOS, and an unsigned installer and zip for Windows. Signing with a
   Developer ID and notarization need a paid Apple account.

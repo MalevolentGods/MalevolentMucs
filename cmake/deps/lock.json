@@ -3,6 +3,8 @@
   "policy": "Code provenances are vendored/fetchable as recorded below. Model *weights* remain download-gated: activation requires a recorded clearance + verified integrity against a trusted manifest (constitution IV). The maintainer decision dated 2026-12-29 approves pursuing model distribution; it does not substitute for recording upstream permission for each artifact.",
   "dependencies": {
     "eigen": {
+      "url": "https://gitlab.com/libeigen/eigen.git",
+      "commit": "dd8c71e62852b2fe429edb6682ac91fd1c578a26",
       "version": "dd8c71e62",
       "revision": "dd8c71e62852b2fe429edb6682ac91fd1c578a26",
       "hash": null,
@@ -12,6 +14,8 @@
       "reason": "Pinned to demucs.cpp's required Eigen Tensor API revision; vendored for offline builds"
     },
     "demucs_cpp": {
+      "url": "https://github.com/sevagh/demucs.cpp.git",
+      "commit": "4edae497a114de1ccb17ac9b4a2b8fc0144714d7",
       "version": "4edae49",
       "revision": "4edae497a114de1ccb17ac9b4a2b8fc0144714d7",
       "hash": null,
@@ -21,6 +25,8 @@
       "reason": "Inference source vendored under our own CMake target; weights are NOT included"
     },
     "juce": {
+      "url": "https://github.com/juce-framework/JUCE.git",
+      "commit": "5179f4e720d8406ebd1b5401c86aea8da6cc83c9",
       "version": "8.0.x",
       "revision": "8.0.3 (git tag, dual-licence AGPLv3 / commercial)",
       "mode": "vendor",
@@ -29,6 +35,8 @@
       "reason": "Maintainer decision 2026-12-30: AGPLv3 path. Requires complete corresponding source to be made available to recipients + AGPL notice in About. No GPLv3/MIT option in JUCE 8. Redistribution obligations recorded in Packaging/NOTICES.md."
     },
     "ffmpeg": {
+      "url": "https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz",
+      "sha256": "40973d44970dbc83ef302b0609f2e74982be2d85916dd2ee7472d30678a7abe6",
       "version": "7.1",
       "revision": "ffmpeg-7.1 (ffmpeg.org release tarball)",
       "mode": "vendor",
@@ -61,6 +69,6 @@
   "models_distribution_decision": {
     "decision": "APPROVED - pursue model distribution for Balanced (HTDemucs) and Stem Fission v1-Small/Large (maintainer 2026-12-29)",
     "note": "Approval to pursue; ACTIVATE only after per-artifact clearance + integrity verification is recorded (constitution IV). This decision is recorded in Packaging/NOTICES.md.",
-    "demucs_weights_rights": "UNCERTAIN - research.md \u00a72 distinguishes MIT code from unclear weight rights; a hash verifies identity, not rights. Distribution of demucs weights remains BLOCKED pending recorded permission."
+    "demucs_weights_rights": "UNCERTAIN - research.md \u00a72 distinguishes MIT code from unclear weight rights; a hash verifies identity, not rights. We do not distribute them. Since 2027-01-01 a free release may offer them as optional downloads with a licence warning (Packaging/NOTICES.md)."
   }
 }

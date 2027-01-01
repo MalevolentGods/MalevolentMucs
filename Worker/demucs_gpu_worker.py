@@ -19,6 +19,7 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+sys.dont_write_bytecode = True  # a __pycache__ in the app would break its signature and MG Launcher's check
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from stem_fission_worker import Cancelled, Failure, Recording, StemFiles, serve  # the protocol
 
